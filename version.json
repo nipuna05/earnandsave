@@ -1,0 +1,21 @@
+{
+  "version": "1.1.0",
+  "minVersion": "1.0.0",
+  "releasedOn": "2026-12-21",
+  "history": [
+    {
+      "version": "1.1.0",
+      "date": "2026-12-21",
+      "type": "optional",
+      "title": "Updates tab",
+      "notes": ["New Updates tab with mandatory / optional update labels", "Calendar alarms for due dates", "Notifications before, on and after due dates", "Sidebar spacing fix"]
+    },
+    {
+      "version": "1.0.0",
+      "date": "2026-12-21",
+      "type": "optional",
+      "title": "First release",
+      "notes": ["Earnings, expenses and profit, loans, tasks, savings, customers, messages and quotations"]
+    }
+  ]
+}

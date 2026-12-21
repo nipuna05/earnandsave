@@ -36,3 +36,13 @@ Open the link in Chrome → menu ⋮ → **Install app** (or an "Install" button
 - Back up regularly (Settings → Backup): uninstalling or clearing browser data erases the database.
 - Web apps cannot send SMS silently; the SMS/email/WhatsApp buttons open your phone's app with the message filled in.
 - Need a real `.apk`? Paste the published link into https://www.pwabuilder.com to generate one.
+
+## Releasing an update (shows in the app's Updates tab)
+1. Change the code, then bump `APP_VERSION` at the top of `app.js` and `CACHE` in `sw.js`.
+2. Add an entry at the top of `history` in `version.json` and set `"version"` to the new number.
+   - `"type": "optional"`: users see it in the Updates tab and can update when they like.
+   - `"type": "mandatory"`: users are blocked by an "Update required" screen until they update.
+   - To force everyone below a version, raise `"minVersion"`.
+3. `git commit` and `git push`. Installed apps check on open (and every 6 hours).
+
+Updating always installs **every** pending release at once (optional ones that were skipped plus the mandatory one). Data on the device is never touched.

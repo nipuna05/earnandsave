@@ -1,6 +1,8 @@
 'use strict';
 /* Earn and Save - personal, offline-first PWA. Data lives in IndexedDB on the device. */
 
+const APP_VERSION = '1.1.0'; // keep in sync with version.json when releasing
+
 /* ---------- helpers ---------- */
 const $ = (s, el = document) => el.querySelector(s);
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -181,6 +183,7 @@ function updateBadge() {
   if (!el) return;
   if (a) a.remove();
   if (n) el.insertAdjacentHTML('beforeend', `<span class="bd">${n}</span>`);
+  if (updState()) ['a[data-r=updates]', 'a.more'].forEach(q => { const x = $('#nav ' + q); if (x && !$('.bd', x)) x.insertAdjacentHTML('beforeend', `<span class="bd">${updState() === 'mandatory' ? '!' : '1'}</span>`); });
   if (navigator.setAppBadge) { n ? navigator.setAppBadge(n).catch(() => { }) : navigator.clearAppBadge().catch(() => { }); }
 }
 
@@ -229,7 +232,7 @@ A.closeModal = closeModal;
 
 /* ---------- views ---------- */
 const V = {};
-const NAV = [['home', '🏠', 'Home'], ['earnings', '💰', 'Earnings'], ['loans', '🏦', 'Loans'], ['tasks', '✅', 'Tasks'], ['expenses', '💸', 'Expenses'], ['reports', '📊', 'Profit'], ['savings', '🐷', 'Savings'], ['customers', '👥', 'Customers'], ['messages', '💬', 'Messages'], ['quotes', '🧾', 'Quotations'], ['settings', '⚙️', 'Settings']];
+const NAV = [['home', '🏠', 'Home'], ['earnings', '💰', 'Earnings'], ['loans', '🏦', 'Loans'], ['tasks', '✅', 'Tasks'], ['expenses', '💸', 'Expenses'], ['reports', '📊', 'Profit'], ['savings', '🐷', 'Savings'], ['customers', '👥', 'Customers'], ['messages', '💬', 'Messages'], ['quotes', '🧾', 'Quotations'], ['updates', '⬆️', 'Updates'], ['settings', '⚙️', 'Settings']];
 const MAIN = ['home', 'earnings', 'loans', 'tasks'];
 let route = 'home', filter = 'all';
 
@@ -273,6 +276,7 @@ V.home = () => {
   <div class="card" style="margin-top:12px"><h3>This month: planned vs actual</h3>
     <div class="kv"><span>Planned <b>${money(planned)}</b></span><span>Actual <b>${money(actual)}</b></span><span>Difference <b class="${actual >= planned ? 'good' : 'bad'}">${actual >= planned ? '+' : ''}${money(actual - planned)}</b></span></div>${bar(pct)}<div class="sub">${planned ? Math.round(pct) + '% of plan' : 'Add earnings with a planned amount to see progress'}</div></div>
   ${'Notification' in window && Notification.permission === 'default' ? `<div class="card row sp" style="margin-top:12px"><div class="grow"><div class="ttl">🔔 Get notified before due dates</div><div class="sub">Enable notifications for payment, loan and task reminders.</div></div><button class="btn primary small" data-act="enableNotif">Enable</button></div>` : ''}
+  ${updState() ? `<a class="alert ${updState() === 'mandatory' ? 'overdue' : ''}" href="#/updates" style="text-decoration:none;color:inherit;margin-top:12px"><span class="em">⬆️</span><div class="grow"><div class="ttl">Update ${upd.info.version} available</div><div class="sub">${updState() === 'mandatory' ? 'Mandatory update' : 'Optional update'} · tap to view</div></div></a>` : ''}
   <div class="sec">🔔 Reminders (${rem.length})</div>
   <div class="list">${rem.length ? rem.map(r => { const [l, c] = dueLabel(r.due); return `<a class="alert ${c}" href="#/${r.view}" style="text-decoration:none;color:inherit"><span class="em">${r.icon}</span><div class="grow"><div class="ttl">${esc(r.title)}</div><div class="sub">${esc(r.kind)} · ${esc(r.sub)}</div></div><span class="pill ${c}">${l}</span></a>`; }).join('') : empty('Nothing due. You are all caught up 🎉')}</div>
   <div class="sec">Today's tasks</div>
@@ -718,6 +722,7 @@ V.settings = () => {
     <label class="help" style="display:flex;gap:8px;margin-top:8px"><input type="checkbox" data-chg="toggleAutoCal" ${s.autoCal ? 'checked' : ''}> Offer a calendar alarm every time I save something with a due date</label>
     <hr style="border:0;border-top:1px solid var(--line);margin:12px 0">
     <div class="row sp"><div>🔒 App PIN<div class="sub">${s.pin ? 'PIN lock is ON' : 'Optional lock when opening the app'}</div></div><div class="row"><button class="btn small" data-act="setPin">${s.pin ? 'Change' : 'Set PIN'}</button>${s.pin ? '<button class="btn small danger" data-act="clearPin">Remove</button>' : ''}</div></div></div>
+  <div class="sec">About</div><div class="card row sp"><div>Earn &amp; Save<div class="sub">Version ${APP_VERSION}</div></div><a class="btn small" href="#/updates">Check for updates</a></div>
   <div class="sec">Data (stored only on this device)</div><div class="card">
     <div class="sub" style="margin-bottom:10px">Everything is saved in the app's built-in database on this device and works offline. Take a backup now and then, because clearing browser data or uninstalling deletes it.</div>
     <div class="acts" style="margin:0"><button class="btn" data-act="backup">⬇ Backup (JSON)</button><label class="btn">⬆ Restore<input type="file" accept=".json,application/json" id="restoreFile" hidden></label><button class="btn danger" data-act="wipe">Erase all data</button></div></div>`;
@@ -763,6 +768,65 @@ function offerCal(k, id, has) {
 }
 A.toggleAutoCal = (d, t) => { st.settings.autoCal = t.checked; save(false); toast(t.checked ? 'Calendar prompt on' : 'Calendar prompt off'); };
 
+/* Updates: the app compares its own version with version.json on the server. */
+let upd = { info: null, at: 0, err: '' };
+const vcmp = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0 ? 1 : -1; } return 0; };
+function updState() { // null | 'optional' | 'mandatory'
+  const i = upd.info; if (!i || vcmp(i.version, APP_VERSION) <= 0) return null;
+  // mandatory if the minimum supported version is higher than ours, or ANY skipped release is mandatory
+  return vcmp(APP_VERSION, i.minVersion || '0.0.0') < 0 || pending().some(h => h.type === 'mandatory') ? 'mandatory' : 'optional';
+}
+function pending() { // every release newer than the installed one, newest first (all are installed together)
+  const i = upd.info; if (!i) return [];
+  const h = (i.history || []).filter(x => vcmp(x.version, APP_VERSION) > 0).sort((a, b) => vcmp(b.version, a.version));
+  return h.length ? h : [{ version: i.version, type: 'optional', notes: [] }];
+}
+const pendingList = () => pending().map(h => `<div class="hrow" style="text-align:left"><div><b>v${esc(h.version)}</b>${h.title ? ' · ' + esc(h.title) : ''}<div class="sub">${(h.notes || []).map(esc).join(' · ')}</div></div><span class="pill ${h.type === 'mandatory' ? 'overdue' : 'partial'}">${h.type === 'mandatory' ? 'mandatory' : 'optional'}</span></div>`).join('');
+async function checkUpdate(manual) {
+  try {
+    const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) throw new Error('bad status');
+    upd.info = await r.json(); upd.at = Date.now(); upd.err = '';
+    DB.set('upd', upd).catch(() => { });
+    if (manual) toast(updState() ? 'Update available' : 'You are on the latest version ✔');
+  } catch (e) {
+    upd.err = navigator.onLine ? 'Could not reach the update server' : 'You are offline. Connect to the internet to check';
+    if (manual) toast(upd.err);
+  }
+  enforceUpdate(); updateBadge(); if (route === 'updates') render();
+}
+function enforceUpdate() {
+  if (updState() !== 'mandatory' || $('#modal .force')) return;
+  const r = $('#modal'); r.classList.add('open');
+  r.innerHTML = `<div class="backdrop" style="background:var(--bg);opacity:.97;z-index:80"></div><div class="sheet force" style="z-index:81;text-align:center"><header><h3>⬆️ Update required</h3></header><div class="body"><div class="help" style="font-size:15px;color:var(--ink)">This is a <b>mandatory</b> update. You are on ${APP_VERSION}; the latest is <b>${esc(upd.info.version)}</b>. Updating installs <b>all ${pending().length} pending update(s)</b> below, including optional ones you skipped. Your data stays safe on this device.</div>${pendingList()}</div><footer><button class="btn primary" data-act="doUpdate">Update now</button></footer></div>`;
+}
+A.checkUpdate = () => checkUpdate(true);
+A.doUpdate = async () => {
+  if (!navigator.onLine) return toast('Connect to the internet to update');
+  toast('Updating…');
+  try {
+    const reg = await navigator.serviceWorker.getRegistration(); if (reg) await reg.update();
+    await DB.set('state', st);
+    for (const k of await caches.keys()) await caches.delete(k);
+    await Promise.all(['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest'].map(f => fetch(f, { cache: 'reload' }).catch(() => { }))); // refresh the HTTP cache too
+  } catch (e) { }
+  location.reload();
+};
+V.updates = () => {
+  const s = updState(), i = upd.info, hist = (i && i.history) || [];
+  const head = s
+    ? `<div class="card" style="border-left:4px solid ${s === 'mandatory' ? 'var(--bad)' : 'var(--acc)'}"><div class="row sp"><div class="grow"><div class="ttl">Version ${esc(i.version)} is available</div><div class="sub">You have ${APP_VERSION}${i.releasedOn ? ' · released ' + fmtDate(i.releasedOn) : ''}</div></div><span class="pill ${s === 'mandatory' ? 'overdue' : 'partial'}">${s}</span></div>
+       <div class="sub" style="margin-top:8px">${s === 'mandatory' ? '<b>Mandatory:</b> required to keep using the app.' : '<b>Optional:</b> you can update now or keep using this version for the time being.'} Updating installs all ${pending().length} pending update(s) below (${pending().filter(h => h.type === 'mandatory').length} mandatory, ${pending().filter(h => h.type !== 'mandatory').length} optional). Your data is not affected.</div>
+       <div style="margin-top:6px">${pendingList()}</div>
+       <div class="acts"><button class="btn primary" data-act="doUpdate">⬇ Update now (install all)</button></div></div>`
+    : `<div class="card"><div class="row sp"><div class="grow"><div class="ttl">${i ? 'You are up to date ✔' : 'Not checked yet'}</div><div class="sub">Installed version ${APP_VERSION}</div></div><span class="pill paid">${i ? 'latest' : '—'}</span></div></div>`;
+  return `<div class="top"><h1>Updates</h1><button class="btn" data-act="checkUpdate">↻ Check now</button></div>
+  ${head}
+  <div class="sub" style="margin:8px 2px">${upd.at ? 'Last checked ' + new Date(upd.at).toLocaleString() : ''}${upd.err ? ' · <span class="bad">' + esc(upd.err) + '</span>' : ''}</div>
+  <div class="sec">Release notes</div>
+  <div class="list">${hist.length ? hist.map(h => { const av = vcmp(h.version, APP_VERSION) > 0, mand = h.type === 'mandatory'; return `<div class="card"><div class="row sp"><div class="ttl">v${esc(h.version)}${h.title ? ' · ' + esc(h.title) : ''}</div><div class="row"><span class="pill ${mand ? 'overdue' : 'partial'}">${mand ? 'mandatory' : 'optional'}</span><span class="pill ${av ? 'today' : 'paid'}">${av ? 'available' : vcmp(h.version, APP_VERSION) === 0 ? 'installed' : 'older'}</span></div></div><div class="sub">${h.date ? fmtDate(h.date) : ''}</div><ul style="margin:6px 0 0;padding-left:18px">${(h.notes || []).map(n => `<li>${esc(n)}</li>`).join('')}</ul></div>`; }).join('') : empty('Connect to the internet and tap “Check now” to see release notes.')}</div>`;
+};
+
 /* PIN lock */
 async function hash(p) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('eas:' + p)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''); }
 A.setPin = () => modal({
@@ -782,13 +846,16 @@ function lockScreen() {
 /* ---------- boot ---------- */
 (async function boot() {
   await load();
+  try { const c = await DB.get('upd'); if (c && c.info) upd = c; } catch (e) { }
   if (st.settings.pin) await lockScreen();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
   const q = location.hash.split('?')[1] || '';
   render();
   if (q.includes('new=1')) { const r = location.hash.replace(/^#\/?/, '').split('?')[0]; history.replaceState(null, '', '#/' + r); if (r === 'earnings') A.addEarning(); if (r === 'tasks') A.addTask(); }
   checkNotifications(); syncQueue(); registerBackground();
+  enforceUpdate(); checkUpdate();
+  setInterval(checkUpdate, 6 * 3600 * 1000);
   setInterval(checkNotifications, 30000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkNotifications(); render(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkNotifications(); checkUpdate(); render(); } });
   window.addEventListener('beforeunload', () => { DB.set('state', st); });
 })();
