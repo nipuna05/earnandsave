@@ -1,7 +1,7 @@
 'use strict';
 /* Earn and Save - personal, offline-first PWA. Data lives in IndexedDB on the device. */
 
-const APP_VERSION = '1.1.0'; // keep in sync with version.json when releasing
+const APP_VERSION = '1.1.1'; // keep in sync with version.json when releasing
 
 /* ---------- helpers ---------- */
 const $ = (s, el = document) => el.querySelector(s);
@@ -848,7 +848,11 @@ function lockScreen() {
   await load();
   try { const c = await DB.get('upd'); if (c && c.info) upd = c; } catch (e) { }
   if (st.settings.pin) await lockScreen();
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
+  if ('serviceWorker' in navigator) {
+    const had = !!navigator.serviceWorker.controller; // reload once when a new version takes over, so fixes show immediately
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !sessionStorage.easReloaded) { sessionStorage.easReloaded = 1; location.reload(); } });
+    navigator.serviceWorker.register('sw.js').catch(() => { });
+  }
   const q = location.hash.split('?')[1] || '';
   render();
   if (q.includes('new=1')) { const r = location.hash.replace(/^#\/?/, '').split('?')[0]; history.replaceState(null, '', '#/' + r); if (r === 'earnings') A.addEarning(); if (r === 'tasks') A.addTask(); }

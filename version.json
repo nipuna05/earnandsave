@@ -1,8 +1,15 @@
 {
-  "version": "1.1.0",
+  "version": "1.1.1",
   "minVersion": "1.0.0",
   "releasedOn": "2026-12-21",
   "history": [
+    {
+      "version": "1.1.1",
+      "date": "2026-12-21",
+      "type": "optional",
+      "title": "Menu spacing fix",
+      "notes": ["Even spacing in the side menu", "Updates now apply automatically after the first open"]
+    },
     {
       "version": "1.1.0",
       "date": "2026-12-21",
