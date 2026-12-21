@@ -1,7 +1,7 @@
 'use strict';
 /* Earn and Save - personal, offline-first PWA. Data lives in IndexedDB on the device. */
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const SITE = 'https://nipuna05.github.io/earnandsave/';
 const APK_URL = 'https://github.com/nipuna05/earnandsave/releases/latest/download/EarnAndSave.apk';
 const NATIVE = !!(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform()); // running inside the Android APK
@@ -51,7 +51,7 @@ const DB = {
 const OLD_KEY = 'earnandsave.v1';
 let st;
 const defaults = () => ({
-  settings: { currency: 'LKR', business: '', phone: '', email: '', dial: '94', remindDays: 2, notify: false, pin: '', autoCal: true },
+  settings: { currency: 'LKR', business: '', phone: '', email: '', dial: '94', remindDays: 2, notify: false, pin: '', autoCal: true, onboarded: false, created: Date.now(), lastBackup: 0, backupSnooze: 0 },
   customers: [], earnings: [], savings: [], loans: [], tasks: [], quotes: [], expenses: [], log: [],
   templates: defaultTemplates(), fired: {}, seq: { quote: 0 }
 });
@@ -69,6 +69,7 @@ async function load() {
   }
   st = Object.assign(defaults(), data || {});
   st.settings = Object.assign(defaults().settings, st.settings);
+  if (!st.settings.created) st.settings.created = Date.now();
   if (!data) await DB.set('state', st).catch(() => { });
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { });
 }
@@ -252,7 +253,7 @@ A.closeModal = closeModal;
 
 /* ---------- views ---------- */
 const V = {};
-const NAV = [['home', '🏠', 'Home'], ['earnings', '💰', 'Earnings'], ['loans', '🏦', 'Loans'], ['tasks', '✅', 'Tasks'], ['expenses', '💸', 'Expenses'], ['reports', '📊', 'Profit'], ['savings', '🐷', 'Savings'], ['customers', '👥', 'Customers'], ['messages', '💬', 'Messages'], ['quotes', '🧾', 'Quotations'], ['updates', '⬆️', 'Updates'], ['settings', '⚙️', 'Settings']];
+const NAV = [['home', '🏠', 'Home'], ['earnings', '💰', 'Earnings'], ['loans', '🏦', 'Loans'], ['tasks', '✅', 'Tasks'], ['expenses', '💸', 'Expenses'], ['reports', '📊', 'Profit'], ['savings', '🐷', 'Savings'], ['customers', '👥', 'Customers'], ['messages', '💬', 'Messages'], ['quotes', '🧾', 'Quotations'], ['updates', '⬆️', 'Updates'], ['help', '❓', 'Help'], ['settings', '⚙️', 'Settings']];
 const MAIN = ['home', 'earnings', 'loans', 'tasks'];
 let route = 'home', filter = 'all';
 
@@ -297,6 +298,7 @@ V.home = () => {
     <div class="kv"><span>Planned <b>${money(planned)}</b></span><span>Actual <b>${money(actual)}</b></span><span>Difference <b class="${actual >= planned ? 'good' : 'bad'}">${actual >= planned ? '+' : ''}${money(actual - planned)}</b></span></div>${bar(pct)}<div class="sub">${planned ? Math.round(pct) + '% of plan' : 'Add earnings with a planned amount to see progress'}</div></div>
   ${(NATIVE ? !st.settings.notify : ('Notification' in window && Notification.permission === 'default')) ? `<div class="card row sp" style="margin-top:12px"><div class="grow"><div class="ttl">🔔 Get notified before due dates</div><div class="sub">Enable notifications for payment, loan and task reminders.</div></div><button class="btn primary small" data-act="enableNotif">Enable</button></div>` : ''}
   ${updState() ? `<a class="alert ${updState() === 'mandatory' ? 'overdue' : ''}" href="#/updates" style="text-decoration:none;color:inherit;margin-top:12px"><span class="em">⬆️</span><div class="grow"><div class="ttl">Update ${upd.info.version} available</div><div class="sub">${updState() === 'mandatory' ? 'Mandatory update' : 'Optional update'} · tap to view</div></div></a>` : ''}
+  ${backupDue() ? `<div class="card row sp" style="margin-top:12px;border-left:4px solid var(--acc)"><div class="grow"><div class="ttl">💾 Back up your data</div><div class="sub">Last backup: ${backupAge()}. Your data lives only on this device.</div></div><button class="btn primary small" data-act="backup">Back up</button><button class="btn small" data-act="snoozeBackup">Later</button></div>` : ''}
   <div class="sec">🔔 Reminders (${rem.length})</div>
   <div class="list">${rem.length ? rem.map(r => { const [l, c] = dueLabel(r.due); return `<a class="alert ${c}" href="#/${r.view}" style="text-decoration:none;color:inherit"><span class="em">${r.icon}</span><div class="grow"><div class="ttl">${esc(r.title)}</div><div class="sub">${esc(r.kind)} · ${esc(r.sub)}</div></div><span class="pill ${c}">${l}</span></a>`; }).join('') : empty('Nothing due. You are all caught up 🎉')}</div>
   <div class="sec">Today's tasks</div>
@@ -719,6 +721,63 @@ A.printQuote = d => {
   setTimeout(() => { fr.contentWindow.focus(); fr.contentWindow.print(); setTimeout(() => fr.remove(), 4000); }, 300);
 };
 
+/* Help */
+V.help = () => `<div class="top"><h1>Help</h1></div>
+  <div class="help" style="margin-bottom:10px">Tap a topic to open it.</div>
+  <div class="list">
+  <details class="card" open><summary>🚀 Getting started</summary><ul>
+    <li><b>Earnings</b>: add each job or sale with a planned amount. When the customer pays, tap <i>Receive payment</i> (full, half or any amount). The app tracks the balance.</li>
+    <li><b>Expenses</b>: record what you spend. <b>Profit</b> = money received − expenses.</li>
+    <li><b>Loans, Tasks, Savings</b>: track money you owe or lent, to-dos with reminders, and savings goals.</li>
+    <li><b>Customers</b>: save contacts once, then message them or attach them to earnings and quotations.</li></ul></details>
+  <details class="card"><summary>🔔 Reminders</summary><ul>
+    <li>Set a due date and "remind me N days before" on earnings and loans, or a reminder time on tasks.</li>
+    <li>Tap <b>Enable</b> on the Home banner (or Settings) to allow notifications. You get one before the due date, one on the due day and one when overdue.</li>
+    <li>In the Android app, reminders are scheduled on the phone, so they work even when the app is closed. In a browser or installed web app, notifications can be delayed when the app is closed. For extra safety tap <b>📅 Calendar</b> on an item to add a calendar alarm.</li></ul></details>
+  <details class="card"><summary>💬 Messages &amp; quotations</summary><ul>
+    <li>Pick SMS, Email or WhatsApp, a customer and a template, edit the text, then tap Send. The app opens <b>your phone's own app</b> with the message ready; you tap send there.</li>
+    <li>Quotations: add items, then send, save as PDF or turn it into an earning when accepted.</li>
+    <li>The Send step needs internet for email and WhatsApp (SMS uses your mobile plan). Everything else works offline.</li></ul></details>
+  <details class="card"><summary>💾 Backup &amp; restore</summary><ul>
+    <li>Your data is stored <b>only on this device</b>. Uninstalling the app or clearing browser data deletes it.</li>
+    <li><b>Back up</b>: Settings → Backup. Send the file to yourself on WhatsApp, email or Google Drive.</li>
+    <li><b>New phone</b>: install the app, open Settings → Restore and pick the backup file.</li></ul></details>
+  <details class="card"><summary>📲 Installing</summary><ul>
+    <li><b>Android app (APK)</b>: download the file, allow "install unknown apps" when asked, then open it.</li>
+    <li><b>Web version</b>: open the link in Chrome → menu ⋮ → Install app (iPhone: Safari → Share → Add to Home Screen).</li>
+    <li>The installed app shows an <b>Updates</b> tab. When you are online it tells you if an update is available (optional or mandatory).</li></ul></details>
+  <details class="card"><summary>🔒 Privacy</summary><ul>
+    <li>No account, no sign-up, nothing is uploaded. Your records never leave your device.</li>
+    <li>The app only goes online to check for updates and when you choose to send a message or email.</li></ul></details>
+  <details class="card"><summary>ℹ️ About</summary><p style="margin:8px 0 0">Earn &amp; Save · version ${APP_VERSION}<br>Questions or problems? Contact the person who shared this app with you.</p></details></div>`;
+
+/* First-run setup */
+const COUNTRIES = [['Sri Lanka', 'LKR', '94'], ['India', 'INR', '91'], ['Pakistan', 'PKR', '92'], ['Bangladesh', 'BDT', '880'], ['Nepal', 'NPR', '977'], ['Maldives', 'MVR', '960'], ['United Arab Emirates', 'AED', '971'], ['Saudi Arabia', 'SAR', '966'], ['Qatar', 'QAR', '974'], ['Kuwait', 'KWD', '965'], ['Malaysia', 'MYR', '60'], ['Singapore', 'SGD', '65'], ['United Kingdom', 'GBP', '44'], ['United States', 'USD', '1'], ['Canada', 'CAD', '1'], ['Australia', 'AUD', '61'], ['Other', '', '']];
+function onboarding() {
+  const s = st.settings, cur = COUNTRIES.find(c => c[1] === s.currency && c[2] === s.dial) || COUNTRIES[COUNTRIES.length - 1];
+  const r = $('#modal'); r.classList.add('open');
+  r.innerHTML = `<div class="backdrop" style="z-index:60"></div><form class="sheet" style="z-index:61"><header><h3>👋 Welcome to Earn &amp; Save</h3></header><div class="body"><div class="help">A quick setup. You can change everything later in Settings.</div>
+    ${F('business', 'Your name or business', { value: s.business, ph: 'e.g. Nimal Designs' })}
+    ${F('country', 'Country', { type: 'select', options: COUNTRIES.map(c => c[0]), value: cur[0], chg: 'obCountry' })}
+    ${F('currency', 'Currency code', { value: s.currency, half: true })}${F('dial', 'Phone dial code', { value: s.dial, half: true })}
+    ${F('phone', 'Your phone number (shown in messages)', { value: s.phone, half: true })}${F('remindDays', 'Remind me days before due', { type: 'number', value: s.remindDays, half: true })}
+    <div class="help">🔒 Your data stays on this device. Nothing is uploaded.<br>💾 <b>Back up regularly</b> (Settings → Backup): uninstalling the app erases your data.</div></div>
+    <footer><button type="button" class="btn ghost" data-act="obSkip">Skip</button><button class="btn primary">Get started</button></footer></form>`;
+  const f = $('form', r);
+  f.onsubmit = e => { e.preventDefault(); const v = Object.fromEntries(new FormData(f)); Object.assign(st.settings, { business: v.business.trim(), currency: (v.currency || 'LKR').trim().toUpperCase(), dial: (v.dial || '').replace(/\D/g, ''), phone: v.phone.trim(), remindDays: num(v.remindDays, 2), onboarded: true }); closeModal(); save(); toast('All set. Open Help any time for tips.'); };
+}
+A.obCountry = (d, t) => { const c = COUNTRIES.find(x => x[0] === t.value), f = t.closest('form'); if (c && c[1]) { f.elements.currency.value = c[1]; f.elements.dial.value = c[2]; } };
+A.obSkip = () => { st.settings.onboarded = true; closeModal(); save(false); };
+
+/* Backup reminder */
+function backupDue() {
+  const s = st.settings, has = st.earnings.length + st.expenses.length + st.loans.length + st.tasks.length + st.savings.length + st.customers.length > 0;
+  if (!has || Date.now() < (s.backupSnooze || 0)) return false;
+  return s.lastBackup ? Date.now() - s.lastBackup > 14 * 864e5 : Date.now() - s.created > 3 * 864e5;
+}
+const backupAge = () => st.settings.lastBackup ? (() => { const d = Math.floor((Date.now() - st.settings.lastBackup) / 864e5); return d <= 0 ? 'today' : d + ' day(s) ago'; })() : 'never';
+A.snoozeBackup = () => { st.settings.backupSnooze = Date.now() + 7 * 864e5; save(); };
+
 /* Settings */
 let deferredInstall = null;
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredInstall = e; const b = $('#installBtn'); if (b) b.hidden = false; updateInstallCard(); });
@@ -745,7 +804,7 @@ V.settings = () => {
     <div class="row sp"><div>🔒 App PIN<div class="sub">${s.pin ? 'PIN lock is ON' : 'Optional lock when opening the app'}</div></div><div class="row"><button class="btn small" data-act="setPin">${s.pin ? 'Change' : 'Set PIN'}</button>${s.pin ? '<button class="btn small danger" data-act="clearPin">Remove</button>' : ''}</div></div></div>
   <div class="sec">About</div><div class="card row sp"><div>Earn &amp; Save<div class="sub">Version ${APP_VERSION}${standalone ? '' : ' · web version, always the latest'}</div></div>${standalone ? '<a class="btn small" href="#/updates">Check for updates</a>' : ''}</div>
   <div class="sec">Data (stored only on this device)</div><div class="card">
-    <div class="sub" style="margin-bottom:10px">Everything is saved in the app's built-in database on this device and works offline. Take a backup now and then, because clearing browser data or uninstalling deletes it.</div>
+    <div class="sub" style="margin-bottom:10px">Everything is saved in the app's built-in database on this device and works offline. Take a backup now and then, because clearing browser data or uninstalling deletes it. <b>Last backup: ${backupAge()}.</b> Tip: send the backup file to yourself on WhatsApp, email or Google Drive. On a new phone: install the app → Settings → Restore.</div>
     <div class="acts" style="margin:0"><button class="btn" data-act="backup">⬇ Backup (JSON)</button><label class="btn">⬆ Restore<input type="file" accept=".json,application/json" id="restoreFile" hidden></label><button class="btn danger" data-act="wipe">Erase all data</button></div></div>`;
 };
 A.saveProfile = (d, t) => { const f = t.closest('form'), v = Object.fromEntries(new FormData(f)); Object.assign(st.settings, { business: v.business, phone: v.phone, email: v.email, currency: v.currency || 'LKR', dial: (v.dial || '94').replace(/\D/g, ''), remindDays: num(v.remindDays, 2) }); save(); toast('Saved'); };
@@ -760,7 +819,7 @@ A.enableNotif = async () => {
   const p = await Notification.requestPermission(); st.settings.notify = p === 'granted'; save(); toast(p === 'granted' ? 'Notifications enabled' : 'Permission not granted');
   if (p === 'granted') { notify('Earn & Save', 'Reminders are on 🔔', 'welcome'); syncQueue(); registerBackground(); }
 };
-A.backup = () => { download(`earnandsave-backup-${today()}.json`, JSON.stringify(st, null, 1), 'application/json'); toast('Backup downloaded'); };
+A.backup = () => { st.settings.lastBackup = Date.now(); save(); download(`earnandsave-backup-${today()}.json`, JSON.stringify(st, null, 1), 'application/json'); toast('Backup downloaded'); };
 document.addEventListener('change', e => {
   if (e.target.id !== 'restoreFile') return;
   const f = e.target.files[0]; if (!f) return;
@@ -901,6 +960,7 @@ function lockScreen() {
   if (NATIVE) { try { const r = await plug('LocalNotifications').checkPermissions(); st.settings.notify = r.display === 'granted'; } catch (e) { } }
   const q = location.hash.split('?')[1] || '';
   render();
+  if (!st.settings.onboarded && !$('#modal .force')) onboarding();
   if (q.includes('new=1')) { const r = location.hash.replace(/^#\/?/, '').split('?')[0]; history.replaceState(null, '', '#/' + r); if (r === 'earnings') A.addEarning(); if (r === 'tasks') A.addTask(); }
   checkNotifications(); syncQueue(); registerBackground();
   enforceUpdate(); checkUpdate();

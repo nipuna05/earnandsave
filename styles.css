@@ -112,5 +112,9 @@ input[type=checkbox]{width:auto}
   .fld.half{flex:1 1 calc(50% - 6px)}
   #toast{bottom:90px}
 }
+details.card summary{cursor:pointer;font-weight:650;list-style:none}
+details.card summary::-webkit-details-marker{display:none}
+details.card[open] summary{margin-bottom:6px}
+details.card ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px}
 @media(min-width:761px){.more-page{display:none}}
 @media print{#side,.acts{display:none}}
