@@ -46,3 +46,16 @@ Open the link in Chrome → menu ⋮ → **Install app** (or an "Install" button
 3. `git commit` and `git push`. Installed apps check on open (and every 6 hours).
 
 Updating always installs **every** pending release at once (optional ones that were skipped plus the mandatory one). Data on the device is never touched.
+
+## Android APK (offline app)
+The APK is built in the cloud by `.github/workflows/apk.yml` (Capacitor wrapper, files bundled inside the app, works offline).
+- One-time setup: a signing key stored as repo secrets `ANDROID_KEYSTORE_B64`, `ANDROID_KS_PASS`, `ANDROID_KS_ALIAS`
+  (keep the keystore file safe: it is needed to ship updates that install over old versions).
+- Build + publish: bump the version (see above), then `git tag v1.2.0 && git push origin v1.2.0`.
+  The workflow attaches `EarnAndSave.apk` to a GitHub Release.
+- Download link (always the latest): https://github.com/nipuna05/earnandsave/releases/latest/download/EarnAndSave.apk
+- Install: open the link on the phone, allow "install unknown apps" for the browser, tap the file.
+
+Web vs installed app: the web version always loads the newest files, so it has no Updates tab.
+The installed app / APK checks for updates whenever it has internet and shows a notification
+(mandatory or optional); the APK's "Update now" downloads the new APK.

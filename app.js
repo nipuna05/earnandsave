@@ -1,7 +1,13 @@
 'use strict';
 /* Earn and Save - personal, offline-first PWA. Data lives in IndexedDB on the device. */
 
-const APP_VERSION = '1.1.1'; // keep in sync with version.json when releasing
+const APP_VERSION = '1.2.0';
+const SITE = 'https://nipuna05.github.io/earnandsave/';
+const APK_URL = 'https://github.com/nipuna05/earnandsave/releases/latest/download/EarnAndSave.apk';
+const NATIVE = !!(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform()); // running inside the Android APK
+const isStandalone = () => NATIVE || matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; // installed app, not a browser tab
+const plug = n => window.Capacitor && Capacitor.Plugins && Capacitor.Plugins[n];
+const hashId = k => { let h = 0; for (const c of String(k)) h = (h * 31 + c.charCodeAt(0)) | 0; return Math.abs(h) % 2147483647 || 1; }; // keep in sync with version.json when releasing
 
 /* ---------- helpers ---------- */
 const $ = (s, el = document) => el.querySelector(s);
@@ -128,6 +134,10 @@ function reminders() {
   });
   return out.sort((a, b) => a.due.localeCompare(b.due));
 }
+async function notifyNow(title, body, tag) { // show a notification right now (web or Android app)
+  if (NATIVE) { try { await plug('LocalNotifications').schedule({ notifications: [{ id: hashId(tag), title, body, schedule: { at: new Date(Date.now() + 1500) } }] }); } catch (e) { } }
+  else notify(title, body, tag);
+}
 async function notify(title, body, tag) {
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   try {
@@ -162,17 +172,27 @@ async function checkNotifications() {
   notifItems().forEach(i => {
     if (i.at > now || sent[i.key]) return;
     sent[i.key] = now; changed = true;
-    if (now - i.at < 2 * 864e5) notify(i.title, i.body, i.key); // skip stale ones (e.g. after a long gap)
+    if (now - i.at < 2 * 864e5 && !NATIVE) notify(i.title, i.body, i.key); // skip stale ones (e.g. after a long gap)
   });
   if (changed) {
     const k = Object.keys(sent); if (k.length > 600) k.sort((a, b) => sent[a] - sent[b]).slice(0, 300).forEach(x => delete sent[x]);
     await DB.set('sent', sent).catch(() => { }); updateBadge();
   }
 }
-async function syncQueue() { // lets the service worker fire reminders while the app is closed
+async function syncQueue() { // lets the service worker (web) or Android alarms (APK) fire reminders while the app is closed
   try { await DB.set('queue', notifItems().filter(i => i.at > Date.now() - 2 * 864e5)); } catch (e) { }
+  if (NATIVE) nativeSchedule();
+}
+async function nativeSchedule() {
+  const LN = plug('LocalNotifications'); if (!LN || !st.settings.notify) return;
+  try {
+    const pend = await LN.getPending(); if (pend.notifications.length) await LN.cancel({ notifications: pend.notifications });
+    const now = Date.now(), items = notifItems().filter(i => i.at > now).sort((a, b) => a.at - b.at).slice(0, 200);
+    if (items.length) await LN.schedule({ notifications: items.map(i => ({ id: hashId(i.key), title: i.title, body: i.body, schedule: { at: new Date(i.at), allowWhileIdle: true } })) });
+  } catch (e) { }
 }
 async function registerBackground() {
+  if (NATIVE) return;
   try {
     const reg = await navigator.serviceWorker.ready;
     if (reg.periodicSync && Notification.permission === 'granted') await reg.periodicSync.register('eas-check', { minInterval: 60 * 60 * 1000 });
@@ -240,14 +260,14 @@ function render() {
   if (!st) return;
   const h = location.hash.replace(/^#\/?/, '').split('?')[0] || 'home';
   route = V[h] ? h : 'home';
-  $('#nav').innerHTML = NAV.map(([k, em, lb]) => `<a href="#/${k}" data-r="${k}" class="${k === route || (k === 'more' && !MAIN.includes(route)) ? 'on' : ''} ${MAIN.includes(k) ? '' : 'nsec'}"><span class="em">${em}</span>${lb}</a>`).join('') +
+  $('#nav').innerHTML = NAV.filter(n => n[0] !== 'updates' || isStandalone()).map(([k, em, lb]) => `<a href="#/${k}" data-r="${k}" class="${k === route || (k === 'more' && !MAIN.includes(route)) ? 'on' : ''} ${MAIN.includes(k) ? '' : 'nsec'}"><span class="em">${em}</span>${lb}</a>`).join('') +
     `<a href="#/more" class="more ${!MAIN.includes(route) ? 'on' : ''}"><span class="em">☰</span>More</a>`;
   $('#view').innerHTML = V[route]();
   updateBadge();
 }
 window.addEventListener('hashchange', () => { filter = 'all'; render(); window.scrollTo(0, 0); });
 
-V.more = () => `<div class="top"><h1>More</h1></div><div class="more-grid">${NAV.filter(n => !MAIN.includes(n[0])).map(([k, em, lb]) => `<a href="#/${k}"><span class="em">${em}</span>${lb}</a>`).join('')}</div>`;
+V.more = () => `<div class="top"><h1>More</h1></div><div class="more-grid">${NAV.filter(n => !MAIN.includes(n[0]) && (n[0] !== 'updates' || isStandalone())).map(([k, em, lb]) => `<a href="#/${k}"><span class="em">${em}</span>${lb}</a>`).join('')}</div>`;
 
 /* Home */
 V.home = () => {
@@ -275,7 +295,7 @@ V.home = () => {
   </div>
   <div class="card" style="margin-top:12px"><h3>This month: planned vs actual</h3>
     <div class="kv"><span>Planned <b>${money(planned)}</b></span><span>Actual <b>${money(actual)}</b></span><span>Difference <b class="${actual >= planned ? 'good' : 'bad'}">${actual >= planned ? '+' : ''}${money(actual - planned)}</b></span></div>${bar(pct)}<div class="sub">${planned ? Math.round(pct) + '% of plan' : 'Add earnings with a planned amount to see progress'}</div></div>
-  ${'Notification' in window && Notification.permission === 'default' ? `<div class="card row sp" style="margin-top:12px"><div class="grow"><div class="ttl">🔔 Get notified before due dates</div><div class="sub">Enable notifications for payment, loan and task reminders.</div></div><button class="btn primary small" data-act="enableNotif">Enable</button></div>` : ''}
+  ${(NATIVE ? !st.settings.notify : ('Notification' in window && Notification.permission === 'default')) ? `<div class="card row sp" style="margin-top:12px"><div class="grow"><div class="ttl">🔔 Get notified before due dates</div><div class="sub">Enable notifications for payment, loan and task reminders.</div></div><button class="btn primary small" data-act="enableNotif">Enable</button></div>` : ''}
   ${updState() ? `<a class="alert ${updState() === 'mandatory' ? 'overdue' : ''}" href="#/updates" style="text-decoration:none;color:inherit;margin-top:12px"><span class="em">⬆️</span><div class="grow"><div class="ttl">Update ${upd.info.version} available</div><div class="sub">${updState() === 'mandatory' ? 'Mandatory update' : 'Optional update'} · tap to view</div></div></a>` : ''}
   <div class="sec">🔔 Reminders (${rem.length})</div>
   <div class="list">${rem.length ? rem.map(r => { const [l, c] = dueLabel(r.due); return `<a class="alert ${c}" href="#/${r.view}" style="text-decoration:none;color:inherit"><span class="em">${r.icon}</span><div class="grow"><div class="ttl">${esc(r.title)}</div><div class="sub">${esc(r.kind)} · ${esc(r.sub)}</div></div><span class="pill ${c}">${l}</span></a>`; }).join('') : empty('Nothing due. You are all caught up 🎉')}</div>
@@ -691,6 +711,7 @@ A.printQuote = d => {
   ${+q.tax ? `<tr class="tot"><td colspan="4" class="r">Tax (${q.tax}%)</td><td class="r">${money(base * q.tax / 100)}</td></tr>` : ''}
   <tr class="tot"><td colspan="4" class="r">TOTAL</td><td class="r">${money(qTotal(q))}</td></tr></table>
   ${q.notes ? `<p><small>Notes / terms</small><br>${esc(q.notes).replace(/\n/g, '<br>')}</p>` : ''}<p><small>Thank you for your business.</small></p></body></html>`;
+  if (NATIVE) { nativeShareFile(q.no + '.html', html); return toast('Open the file in Chrome, then Print → Save as PDF'); }
   const fr = document.createElement('iframe');
   fr.style.cssText = 'position:fixed;width:0;height:0;border:0;right:0;bottom:0';
   document.body.appendChild(fr);
@@ -705,8 +726,8 @@ window.addEventListener('appinstalled', () => { deferredInstall = null; toast('I
 A.install = async () => { if (!deferredInstall) return toast('Use the browser menu → Install app / Add to Home screen'); deferredInstall.prompt(); await deferredInstall.userChoice; deferredInstall = null; $('#installBtn').hidden = true; };
 function updateInstallCard() { const b = $('#instNow'); if (b) b.hidden = !deferredInstall; }
 V.settings = () => {
-  const s = st.settings, perm = 'Notification' in window ? Notification.permission : 'unsupported';
-  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  const s = st.settings, perm = NATIVE ? (s.notify ? 'granted' : 'default') : ('Notification' in window ? Notification.permission : 'unsupported');
+  const standalone = isStandalone();
   return `<div class="top"><h1>Settings</h1></div>
   <div class="card"><h3>Your details (used in messages and quotations)</h3><form data-form="profile"><div class="body" style="display:flex;flex-wrap:wrap;gap:12px;padding:0">
     ${F('business', 'Business / your name', { value: s.business })}${F('phone', 'Phone', { value: s.phone, half: true })}${F('email', 'Email', { value: s.email, half: true })}
@@ -722,13 +743,19 @@ V.settings = () => {
     <label class="help" style="display:flex;gap:8px;margin-top:8px"><input type="checkbox" data-chg="toggleAutoCal" ${s.autoCal ? 'checked' : ''}> Offer a calendar alarm every time I save something with a due date</label>
     <hr style="border:0;border-top:1px solid var(--line);margin:12px 0">
     <div class="row sp"><div>🔒 App PIN<div class="sub">${s.pin ? 'PIN lock is ON' : 'Optional lock when opening the app'}</div></div><div class="row"><button class="btn small" data-act="setPin">${s.pin ? 'Change' : 'Set PIN'}</button>${s.pin ? '<button class="btn small danger" data-act="clearPin">Remove</button>' : ''}</div></div></div>
-  <div class="sec">About</div><div class="card row sp"><div>Earn &amp; Save<div class="sub">Version ${APP_VERSION}</div></div><a class="btn small" href="#/updates">Check for updates</a></div>
+  <div class="sec">About</div><div class="card row sp"><div>Earn &amp; Save<div class="sub">Version ${APP_VERSION}${standalone ? '' : ' · web version, always the latest'}</div></div>${standalone ? '<a class="btn small" href="#/updates">Check for updates</a>' : ''}</div>
   <div class="sec">Data (stored only on this device)</div><div class="card">
     <div class="sub" style="margin-bottom:10px">Everything is saved in the app's built-in database on this device and works offline. Take a backup now and then, because clearing browser data or uninstalling deletes it.</div>
     <div class="acts" style="margin:0"><button class="btn" data-act="backup">⬇ Backup (JSON)</button><label class="btn">⬆ Restore<input type="file" accept=".json,application/json" id="restoreFile" hidden></label><button class="btn danger" data-act="wipe">Erase all data</button></div></div>`;
 };
 A.saveProfile = (d, t) => { const f = t.closest('form'), v = Object.fromEntries(new FormData(f)); Object.assign(st.settings, { business: v.business, phone: v.phone, email: v.email, currency: v.currency || 'LKR', dial: (v.dial || '94').replace(/\D/g, ''), remindDays: num(v.remindDays, 2) }); save(); toast('Saved'); };
 A.enableNotif = async () => {
+  if (NATIVE) {
+    try { const r = await plug('LocalNotifications').requestPermissions(); st.settings.notify = r.display === 'granted'; } catch (e) { }
+    save(); toast(st.settings.notify ? 'Notifications enabled' : 'Permission not granted');
+    if (st.settings.notify) { nativeSchedule(); notifyNow('Earn & Save', 'Reminders are on 🔔', 'welcome'); }
+    return;
+  }
   if (!('Notification' in window)) return toast('Notifications not supported here');
   const p = await Notification.requestPermission(); st.settings.notify = p === 'granted'; save(); toast(p === 'granted' ? 'Notifications enabled' : 'Permission not granted');
   if (p === 'granted') { notify('Earn & Save', 'Reminders are on 🔔', 'welcome'); syncQueue(); registerBackground(); }
@@ -742,7 +769,11 @@ document.addEventListener('change', e => {
   r.readAsText(f);
 });
 A.wipe = () => { if (confirm('Erase ALL data on this device? Make a backup first!') && confirm('Really erase everything?')) { st = defaults(); save(); toast('All data erased'); } };
-function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }
+async function nativeShareFile(name, text) {
+  try { const w = await plug('Filesystem').writeFile({ path: name, data: text, directory: 'CACHE', encoding: 'utf8' }); await plug('Share').share({ title: name, url: w.uri, dialogTitle: name }); }
+  catch (e) { toast('Could not share the file'); }
+}
+function download(name, text, type) { if (NATIVE) return nativeShareFile(name, text); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }
 const e2 = t => String(t ?? '').replace(/([,;\\])/g, '\\$1').replace(/\n/g, '\\n');
 const d8 = x => x.replace(/-/g, '');
 const localStamp = d => `${ymd(d).replace(/-/g, '')}T${pad(d.getHours())}${pad(d.getMinutes())}00`;
@@ -771,7 +802,8 @@ A.toggleAutoCal = (d, t) => { st.settings.autoCal = t.checked; save(false); toas
 /* Updates: the app compares its own version with version.json on the server. */
 let upd = { info: null, at: 0, err: '' };
 const vcmp = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0 ? 1 : -1; } return 0; };
-function updState() { // null | 'optional' | 'mandatory'
+function updState() { // null | 'optional' | 'mandatory' (only the installed app shows updates; the web version refreshes itself)
+  if (!isStandalone()) return null;
   const i = upd.info; if (!i || vcmp(i.version, APP_VERSION) <= 0) return null;
   // mandatory if the minimum supported version is higher than ours, or ANY skipped release is mandatory
   return vcmp(APP_VERSION, i.minVersion || '0.0.0') < 0 || pending().some(h => h.type === 'mandatory') ? 'mandatory' : 'optional';
@@ -784,7 +816,7 @@ function pending() { // every release newer than the installed one, newest first
 const pendingList = () => pending().map(h => `<div class="hrow" style="text-align:left"><div><b>v${esc(h.version)}</b>${h.title ? ' · ' + esc(h.title) : ''}<div class="sub">${(h.notes || []).map(esc).join(' · ')}</div></div><span class="pill ${h.type === 'mandatory' ? 'overdue' : 'partial'}">${h.type === 'mandatory' ? 'mandatory' : 'optional'}</span></div>`).join('');
 async function checkUpdate(manual) {
   try {
-    const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
+    const r = await fetch((NATIVE ? SITE : '') + 'version.json?t=' + Date.now(), { cache: 'no-store' });
     if (!r.ok) throw new Error('bad status');
     upd.info = await r.json(); upd.at = Date.now(); upd.err = '';
     DB.set('upd', upd).catch(() => { });
@@ -792,6 +824,15 @@ async function checkUpdate(manual) {
   } catch (e) {
     upd.err = navigator.onLine ? 'Could not reach the update server' : 'You are offline. Connect to the internet to check';
     if (manual) toast(upd.err);
+  }
+  if (!isStandalone() && upd.info && vcmp(upd.info.version, APP_VERSION) > 0 && !sessionStorage.easAuto) { sessionStorage.easAuto = 1; return A.doUpdate(); } // plain web: just refresh to the newest files
+  const s = updState();
+  if (s && !upd.err) { // installed app: tell the user once per version, even when the app is closed on next connect
+    const key = upd.info.version + ':' + s;
+    if ((await DB.get('updNotified').catch(() => null)) !== key) {
+      DB.set('updNotified', key).catch(() => { });
+      notifyNow(`⬆️ Update ${upd.info.version} available`, s === 'mandatory' ? 'Mandatory update. Open Earn & Save → Updates to install it.' : 'Optional update. Open Earn & Save → Updates when you like.', 'upd' + upd.info.version);
+    }
   }
   enforceUpdate(); updateBadge(); if (route === 'updates') render();
 }
@@ -803,6 +844,7 @@ function enforceUpdate() {
 A.checkUpdate = () => checkUpdate(true);
 A.doUpdate = async () => {
   if (!navigator.onLine) return toast('Connect to the internet to update');
+  if (NATIVE) { toast('Downloading the new version… open the file to install it'); const B = plug('Browser'); if (B) B.open({ url: APK_URL }); else location.href = APK_URL; return; }
   toast('Updating…');
   try {
     const reg = await navigator.serviceWorker.getRegistration(); if (reg) await reg.update();
@@ -848,17 +890,22 @@ function lockScreen() {
   await load();
   try { const c = await DB.get('upd'); if (c && c.info) upd = c; } catch (e) { }
   if (st.settings.pin) await lockScreen();
-  if ('serviceWorker' in navigator) {
+  if (NATIVE && 'serviceWorker' in navigator) { // the APK bundles its files: no service worker / stale cache
+    navigator.serviceWorker.getRegistrations().then(rs => rs.forEach(r => r.unregister())).catch(() => { });
+    if (window.caches) caches.keys().then(ks => ks.forEach(k => caches.delete(k))).catch(() => { });
+  } else if ('serviceWorker' in navigator) {
     const had = !!navigator.serviceWorker.controller; // reload once when a new version takes over, so fixes show immediately
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !sessionStorage.easReloaded) { sessionStorage.easReloaded = 1; location.reload(); } });
     navigator.serviceWorker.register('sw.js').catch(() => { });
   }
+  if (NATIVE) { try { const r = await plug('LocalNotifications').checkPermissions(); st.settings.notify = r.display === 'granted'; } catch (e) { } }
   const q = location.hash.split('?')[1] || '';
   render();
   if (q.includes('new=1')) { const r = location.hash.replace(/^#\/?/, '').split('?')[0]; history.replaceState(null, '', '#/' + r); if (r === 'earnings') A.addEarning(); if (r === 'tasks') A.addTask(); }
   checkNotifications(); syncQueue(); registerBackground();
   enforceUpdate(); checkUpdate();
   setInterval(checkUpdate, 6 * 3600 * 1000);
+  window.addEventListener('online', () => checkUpdate()); // back online: look for updates and notify
   setInterval(checkNotifications, 30000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkNotifications(); checkUpdate(); render(); } });
   window.addEventListener('beforeunload', () => { DB.set('state', st); });

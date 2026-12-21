@@ -1,0 +1,7 @@
+{
+  "appId": "com.nipuna.earnandsave",
+  "appName": "Earn and Save",
+  "webDir": "www",
+  "server": { "androidScheme": "https" },
+  "android": { "backgroundColor": "#0f766e" }
+}

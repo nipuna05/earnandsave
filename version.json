@@ -1,8 +1,15 @@
 {
-  "version": "1.1.1",
+  "version": "1.2.0",
   "minVersion": "1.0.0",
   "releasedOn": "2026-12-21",
   "history": [
+    {
+      "version": "1.2.0",
+      "date": "2026-12-21",
+      "type": "optional",
+      "title": "Android app + update alerts",
+      "notes": ["Installable Android app (APK) that works fully offline", "Notification when an update is available once you are back online", "Reminders scheduled on the phone, so they fire even when the app is closed"]
+    },
     {
       "version": "1.1.1",
       "date": "2026-12-21",
