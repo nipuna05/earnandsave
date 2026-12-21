@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Earn and Save</title>
+<meta name="description" content="Track earnings, savings, loans, tasks and customer payments. Send SMS/email messages and quotations.">
+<meta name="theme-color" content="#0f766e">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <div class="brand"><img src="icons/icon.svg" alt="" width="34" height="34"><b>Earn <i>&amp;</i> Save</b></div>
+    <nav id="nav"></nav>
+    <button class="btn ghost small" id="installBtn" data-act="install" hidden>⬇ Install app</button>
+  </aside>
+  <main id="main">
+    <div id="view"></div>
+  </main>
+</div>
+<div id="modal"></div>
+<div id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>
