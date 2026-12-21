@@ -43,7 +43,7 @@ const DB = {
 const OLD_KEY = 'earnandsave.v1';
 let st;
 const defaults = () => ({
-  settings: { currency: 'LKR', business: '', phone: '', email: '', dial: '94', remindDays: 2, notify: false, pin: '' },
+  settings: { currency: 'LKR', business: '', phone: '', email: '', dial: '94', remindDays: 2, notify: false, pin: '', autoCal: true },
   customers: [], earnings: [], savings: [], loans: [], tasks: [], quotes: [], expenses: [], log: [],
   templates: defaultTemplates(), fired: {}, seq: { quote: 0 }
 });
@@ -185,7 +185,7 @@ function updateBadge() {
 }
 
 /* ---------- UI primitives ---------- */
-function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2600); }
+function toast(msg) { const t = $('#toast'); t.classList.remove('act'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2600); }
 function F(name, label, o = {}) {
   const v = o.value ?? ''; let inp;
   if (o.type === 'select') inp = `<select name="${name}" ${o.chg ? `data-chg="${o.chg}"` : ''}>${o.options.map(x => { const [val, txt] = Array.isArray(x) ? x : [x, x]; return `<option value="${esc(val)}" ${String(val) === String(v) ? 'selected' : ''}>${esc(txt)}</option>`; }).join('')}</select>`;
@@ -298,6 +298,7 @@ function earningCard(e) {
   <div class="kv"><span>Paid <b class="good">${money(paid)}</b></span><span>Balance <b class="${bal ? 'bad' : ''}">${money(bal)}</b></span>${due ? `<span>Due ${fmtDate(e.dueDate)} <span class="pill ${due[1]}">${due[0]}</span></span>` : ''}</div>
   ${e.notes ? `<div class="sub" style="margin-top:6px">${esc(e.notes)}</div>` : ''}
   <div class="acts">${bal > 0 ? `<button class="btn small primary" data-act="receive" data-id="${e.id}">💵 Receive payment</button>` : ''}
+  ${bal > 0 && e.dueDate ? `<button class="btn small" data-act="addCal" data-k="earning" data-id="${e.id}">📅 Calendar</button>` : ''}
   <button class="btn small" data-act="msgEarning" data-id="${e.id}">💬 Message</button>
   <button class="btn small" data-act="hist" data-c="earnings" data-id="${e.id}">History</button>
   <button class="btn small" data-act="editEarning" data-id="${e.id}">Edit</button>
@@ -316,8 +317,9 @@ function earningForm(id, preset) {
       F('remindDays', 'Remind me (days before due)', { type: 'number', value: e.remindDays, half: true }) + F('notes', 'Notes', { type: 'textarea', value: e.notes, rows: 2 }),
     onSubmit: d => {
       const rec = { title: d.title.trim(), customerId: resolveCustomer(d), date: d.date, dueDate: d.dueDate, planned: num(d.planned), actual: d.actual === '' ? '' : num(d.actual), remindDays: num(d.remindDays, st.settings.remindDays), notes: d.notes };
-      if (id) Object.assign(e, rec); else st.earnings.push(Object.assign({ id: uid(), payments: [] }, rec));
-      save(); toast('Saved');
+      const rid = id || uid();
+      if (id) Object.assign(e, rec); else st.earnings.push(Object.assign({ id: rid, payments: [] }, rec));
+      save(); toast('Saved'); offerCal('earning', rid, rec.dueDate);
     }
   });
 }
@@ -377,7 +379,7 @@ V.loans = () => {
     <div class="kv"><span>Total <b>${money(pay)}</b></span><span>Paid <b class="good">${money(lPaid(l))}</b></span><span>Balance <b class="bad">${money(bal)}</b></span></div>
     <div class="kv" style="margin-top:4px">${+l.installment ? `<span>Installment <b>${money(l.installment)}</b> ${l.freq === 'monthly' ? '/ month' : ''}</span>` : ''}${due ? `<span>Next due ${fmtDate(l.dueDate)} <span class="pill ${due[1]}">${due[0]}</span></span>` : ''}</div>
     ${l.notes ? `<div class="sub" style="margin-top:6px">${esc(l.notes)}</div>` : ''}
-    <div class="acts">${bal > 0 ? `<button class="btn small primary" data-act="payLoan" data-id="${l.id}">Record payment</button>` : ''}${l.type === 'lent' && l.customerId ? `<button class="btn small" data-act="msgLoan" data-id="${l.id}">💬 Remind</button>` : ''}<button class="btn small" data-act="hist" data-c="loans" data-id="${l.id}">History</button><button class="btn small" data-act="editLoan" data-id="${l.id}">Edit</button><button class="btn small danger" data-act="del" data-c="loans" data-id="${l.id}">Delete</button></div></div>`;
+    <div class="acts">${bal > 0 ? `<button class="btn small primary" data-act="payLoan" data-id="${l.id}">Record payment</button>` : ''}${l.type === 'lent' && l.customerId ? `<button class="btn small" data-act="msgLoan" data-id="${l.id}">💬 Remind</button>` : ''}${bal > 0 && l.dueDate ? `<button class="btn small" data-act="addCal" data-k="loan" data-id="${l.id}">📅 Calendar</button>` : ''}<button class="btn small" data-act="hist" data-c="loans" data-id="${l.id}">History</button><button class="btn small" data-act="editLoan" data-id="${l.id}">Edit</button><button class="btn small danger" data-act="del" data-c="loans" data-id="${l.id}">Delete</button></div></div>`;
   }).join('') : `<div style="grid-column:1/-1">${empty('No loans tracked. Add money you borrowed or lent, set the installment and due date.')}</div>`}</div>`;
 };
 A.addLoan = () => loanForm(); A.editLoan = d => loanForm(d.id);
@@ -394,8 +396,9 @@ function loanForm(id) {
     onSubmit: d => {
       const cid = resolveCustomer(d);
       const rec = { type: d.type, customerId: cid, principal: num(d.principal), payable: d.payable === '' ? '' : num(d.payable), date: d.date, installment: num(d.installment), freq: d.freq, dueDate: d.dueDate, remindDays: num(d.remindDays, st.settings.remindDays), notes: d.notes };
-      if (id) Object.assign(l, rec); else st.loans.push(Object.assign({ id: uid(), payments: [] }, rec));
-      save(); toast('Saved');
+      const rid = id || uid();
+      if (id) Object.assign(l, rec); else st.loans.push(Object.assign({ id: rid, payments: [] }, rec));
+      save(); toast('Saved'); offerCal('loan', rid, rec.dueDate);
     }
   });
 }
@@ -421,7 +424,7 @@ function taskCard(t) {
   const rm = { '-1': 'no reminder', 0: 'at time', 15: '15 min before', 60: '1 hour before', 1440: '1 day before' }[num(t.remind, -1)] || '';
   return `<div class="card task ${t.done ? 'done' : ''}"><input type="checkbox" ${t.done ? 'checked' : ''} data-chg="toggleTask" data-id="${t.id}"><div class="grow"><div class="row sp"><div class="ttl">${esc(t.title)}</div><span class="pill ${c}">${lbl}</span></div>
   <div class="sub">${fmtDate(t.date)}${t.time ? ' · ' + t.time : ''}${rm && num(t.remind, -1) >= 0 ? ' · 🔔 ' + rm : ''}</div>${t.desc ? `<div style="margin-top:4px">${esc(t.desc)}</div>` : ''}
-  <div class="acts"><button class="btn small" data-act="editTask" data-id="${t.id}">Edit</button><button class="btn small danger" data-act="del" data-c="tasks" data-id="${t.id}">Delete</button></div></div></div>`;
+  <div class="acts">${t.done ? '' : `<button class="btn small" data-act="addCal" data-k="task" data-id="${t.id}">📅 Calendar</button>`}<button class="btn small" data-act="editTask" data-id="${t.id}">Edit</button><button class="btn small danger" data-act="del" data-c="tasks" data-id="${t.id}">Delete</button></div></div></div>`;
 }
 V.tasks = () => {
   const T = today(), open = st.tasks.filter(t => !t.done).sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
@@ -441,8 +444,9 @@ function taskForm(id) {
       `<div class="help">Without a time, the reminder uses 9:00 AM. Alerts show in the app and as notifications if you enable them in Settings. Use Settings → Export to calendar for alarms even when the app is closed.</div>`,
     onSubmit: d => {
       const rec = { title: d.title.trim(), date: d.date, time: d.time, desc: d.desc, remind: num(d.remind, -1) };
-      if (id) Object.assign(t, rec); else st.tasks.push(Object.assign({ id: uid(), done: false }, rec));
-      save(); toast('Saved');
+      const rid = id || uid();
+      if (id) Object.assign(t, rec); else st.tasks.push(Object.assign({ id: rid, done: false }, rec));
+      save(); toast('Saved'); offerCal('task', rid, rec.date);
     }
   });
 }
@@ -710,7 +714,8 @@ V.settings = () => {
     <hr style="border:0;border-top:1px solid var(--line);margin:12px 0">
     <div class="row sp"><div>🔔 Notifications<div class="sub">Status: ${perm}${s.notify ? ' · enabled' : ''}. They fire while the app is open or running in the background.</div></div><button class="btn small" data-act="enableNotif">Enable</button></div>
     <hr style="border:0;border-top:1px solid var(--line);margin:12px 0">
-    <div class="row sp"><div>📅 Calendar alarms<div class="sub">Export tasks and due dates to your phone calendar for reminders that ring even when the app is closed.</div></div><button class="btn small" data-act="exportIcs">Export .ics</button></div>
+    <div class="row sp"><div>📅 Calendar alarms<div class="sub">Alarms before the due date, on the due day and 1 hour before. They ring even when the app is closed.</div></div><button class="btn small" data-act="exportIcs">Add all to calendar</button></div>
+    <label class="help" style="display:flex;gap:8px;margin-top:8px"><input type="checkbox" data-chg="toggleAutoCal" ${s.autoCal ? 'checked' : ''}> Offer a calendar alarm every time I save something with a due date</label>
     <hr style="border:0;border-top:1px solid var(--line);margin:12px 0">
     <div class="row sp"><div>🔒 App PIN<div class="sub">${s.pin ? 'PIN lock is ON' : 'Optional lock when opening the app'}</div></div><div class="row"><button class="btn small" data-act="setPin">${s.pin ? 'Change' : 'Set PIN'}</button>${s.pin ? '<button class="btn small danger" data-act="clearPin">Remove</button>' : ''}</div></div></div>
   <div class="sec">Data (stored only on this device)</div><div class="card">
@@ -733,22 +738,30 @@ document.addEventListener('change', e => {
 });
 A.wipe = () => { if (confirm('Erase ALL data on this device? Make a backup first!') && confirm('Really erase everything?')) { st = defaults(); save(); toast('All data erased'); } };
 function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }
-A.exportIcs = () => {
-  const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z', ev = [];
-  const e2 = t => String(t).replace(/([,;\\])/g, '\\$1').replace(/\n/g, '\\n');
-  const d8 = s => s.replace(/-/g, '');
-  const allDay = (id, title, date, daysBefore) => ev.push(`BEGIN:VEVENT\nUID:${id}@earnandsave\nDTSTAMP:${stamp}\nDTSTART;VALUE=DATE:${d8(date)}\nDTEND;VALUE=DATE:${d8(addDays(date, 1))}\nSUMMARY:${e2(title)}\nBEGIN:VALARM\nACTION:DISPLAY\nDESCRIPTION:${e2(title)}\nTRIGGER:-P${daysBefore}DT0H\nEND:VALARM\nEND:VEVENT`);
-  st.earnings.filter(e => eBal(e) > 0 && e.dueDate).forEach(e => allDay('e' + e.id, `💰 Payment due: ${e.title} ${custName(e.customerId)} (${money(eBal(e))})`, e.dueDate, num(e.remindDays, 2)));
-  st.loans.filter(l => lBal(l) > 0 && l.dueDate).forEach(l => allDay('l' + l.id, `🏦 Loan due: ${custName(l.customerId)} (${money(l.installment || lBal(l))})`, l.dueDate, num(l.remindDays, 2)));
-  st.tasks.filter(t => !t.done).forEach(t => {
-    const rm = num(t.remind, -1), trig = rm < 0 ? '' : `\nBEGIN:VALARM\nACTION:DISPLAY\nDESCRIPTION:${e2(t.title)}\nTRIGGER:-PT${rm}M\nEND:VALARM`;
-    if (t.time) { const st1 = d8(t.date) + 'T' + t.time.replace(':', '') + '00'; const en = new Date(atTime(t.date, t.time).getTime() + 30 * 6e4); const en1 = ymd(en).replace(/-/g, '') + 'T' + pad(en.getHours()) + pad(en.getMinutes()) + '00'; ev.push(`BEGIN:VEVENT\nUID:t${t.id}@earnandsave\nDTSTAMP:${stamp}\nDTSTART:${st1}\nDTEND:${en1}\nSUMMARY:${e2('✅ ' + t.title)}\nDESCRIPTION:${e2(t.desc || '')}${trig}\nEND:VEVENT`); }
-    else ev.push(`BEGIN:VEVENT\nUID:t${t.id}@earnandsave\nDTSTAMP:${stamp}\nDTSTART;VALUE=DATE:${d8(t.date)}\nDTEND;VALUE=DATE:${d8(addDays(t.date, 1))}\nSUMMARY:${e2('✅ ' + t.title)}\nDESCRIPTION:${e2(t.desc || '')}${rm >= 0 ? `\nBEGIN:VALARM\nACTION:DISPLAY\nDESCRIPTION:${e2(t.title)}\nTRIGGER:-PT${Math.max(0, rm - 540)}M\nEND:VALARM` : ''}\nEND:VEVENT`);
-  });
-  if (!ev.length) return toast('Nothing to export yet');
-  download('earnandsave-reminders.ics', ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//EarnAndSave//EN', ...ev, 'END:VCALENDAR'].join('\r\n').replace(/\n(?!$)/g, '\r\n').replace(/\r\r/g, '\r'), 'text/calendar');
-  toast('Open the downloaded file to add to your calendar');
-};
+const e2 = t => String(t ?? '').replace(/([,;\\])/g, '\\$1').replace(/\n/g, '\\n');
+const d8 = x => x.replace(/-/g, '');
+const localStamp = d => `${ymd(d).replace(/-/g, '')}T${pad(d.getHours())}${pad(d.getMinutes())}00`;
+function icsEvents(only) {
+  const ev = [], stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z', want = (k, id) => !only || (only.k === k && only.id === id);
+  const alarm = (txt, trig) => `BEGIN:VALARM\nACTION:DISPLAY\nDESCRIPTION:${e2(txt)}\nTRIGGER:${trig}\nEND:VALARM`;
+  const add = (uid_, title, desc, start, alarms) => ev.push(`BEGIN:VEVENT\nUID:${uid_}@earnandsave\nDTSTAMP:${stamp}\nDTSTART:${localStamp(start)}\nDTEND:${localStamp(new Date(start.getTime() + 30 * 6e4))}\nSUMMARY:${e2(title)}\nDESCRIPTION:${e2(desc)}\n${alarms.join('\n')}\nEND:VEVENT`);
+  const dueAlarms = (title, rd) => [...(rd > 0 ? [alarm(title + ` (due in ${rd} day${rd > 1 ? 's' : ''})`, `-P${rd}D`)] : []), alarm(title + ' (due today)', 'PT0M'), alarm(title + ' (1 hour left)', '-PT1H')];
+  st.earnings.forEach(e => { if (want('earning', e.id) && eBal(e) > 0 && e.dueDate) { const t = `💰 Payment due: ${e.title} ${custName(e.customerId)} (${money(eBal(e))})`; add('e' + e.id, t, `Balance ${money(eBal(e))}`, atTime(e.dueDate, '09:00'), dueAlarms(t, num(e.remindDays, st.settings.remindDays))); } });
+  st.loans.forEach(l => { if (want('loan', l.id) && lBal(l) > 0 && l.dueDate) { const t = `🏦 Loan due: ${custName(l.customerId) || 'Loan'} (${money(l.installment || lBal(l))})`; add('l' + l.id, t, `Balance ${money(lBal(l))}`, atTime(l.dueDate, '09:00'), dueAlarms(t, num(l.remindDays, st.settings.remindDays))); } });
+  st.tasks.forEach(t => { if (want('task', t.id) && !t.done) { const rm = num(t.remind, -1); add('t' + t.id, '✅ ' + t.title, t.desc || '', atTime(t.date, t.time || '09:00'), [alarm(t.title, rm > 0 ? `-PT${rm}M` : 'PT0M')]); } });
+  return ev;
+}
+function downloadIcs(ev, name) {
+  const body = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//EarnAndSave//EN', ...ev, 'END:VCALENDAR'].join('\n').split('\n').join('\r\n');
+  download(name, body, 'text/calendar');
+}
+A.exportIcs = () => { const ev = icsEvents(); if (!ev.length) return toast('Nothing to export yet'); downloadIcs(ev, 'earnandsave-reminders.ics'); toast('Open the file to add all alarms to your calendar'); };
+A.addCal = d => { const ev = icsEvents({ k: d.k, id: d.id }); if (!ev.length) return toast('Nothing to add (already paid or done)'); downloadIcs(ev, 'earnandsave-alarm.ics'); toast('Open the downloaded file → Add to calendar'); };
+function offerCal(k, id, has) {
+  if (!st.settings.autoCal || !has) return;
+  setTimeout(() => { const t = $('#toast'); t.innerHTML = `📅 Add a calendar alarm? <button class="btn small primary" data-act="addCal" data-k="${k}" data-id="${id}">Add</button>`; t.classList.add('show', 'act'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show', 'act'), 9000); }, 700);
+}
+A.toggleAutoCal = (d, t) => { st.settings.autoCal = t.checked; save(false); toast(t.checked ? 'Calendar prompt on' : 'Calendar prompt off'); };
 
 /* PIN lock */
 async function hash(p) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('eas:' + p)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''); }

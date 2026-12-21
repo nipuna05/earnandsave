@@ -95,6 +95,7 @@ input[type=checkbox]{width:auto}
 .help{font-size:13px;color:var(--mute);flex:1 1 100%}
 #toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#111;color:#fff;padding:10px 16px;border-radius:99px;font-size:14px;opacity:0;pointer-events:none;transition:.25s;z-index:99;max-width:90vw}
 #toast.show{opacity:1}
+#toast.act{pointer-events:auto}
 /* mobile */
 @media(max-width:760px){
   #app{display:block}
