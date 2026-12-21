@@ -102,7 +102,7 @@ input[type=checkbox]{width:auto}
   .brand,#installBtn{display:none}
   #nav{flex-direction:row;justify-content:space-around;overflow:visible}
   #nav a{flex-direction:column;gap:0;padding:6px 8px;font-size:11px;flex:1;text-align:center;position:relative}
-  #nav a.sec{display:none}
+  #nav a.nsec{display:none}
   #nav a.more{display:flex}
   #nav a .bd{position:absolute;top:2px;right:18%;margin:0}
   #main{padding:16px 14px 100px}

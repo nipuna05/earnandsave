@@ -50,7 +50,7 @@ const defaults = () => ({
 let saveTimer;
 function save(rerender = true) {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => DB.set('state', st).catch(() => toast('⚠ Could not save to device storage')), 150);
+  saveTimer = setTimeout(() => { DB.set('state', st).catch(() => toast('⚠ Could not save to device storage')); syncQueue(); checkNotifications(); }, 150);
   if (rerender) render();
 }
 async function load() {
@@ -134,16 +134,47 @@ async function notify(title, body, tag) {
     else new Notification(title, { body, tag });
   } catch (e) { }
 }
-function checkNotifications() {
-  if (!st) return;
-  let changed = false;
-  reminders().forEach(r => {
-    if (st.fired[r.key]) return;
-    st.fired[r.key] = Date.now(); changed = true;
-    const [lbl] = dueLabel(r.due);
-    notify(`${r.kind}: ${r.title}`, `${lbl} · ${r.sub}`, r.key);
+/* Notification schedule: built from data, mirrored into IndexedDB so the service worker can fire it in the background. */
+function notifItems() {
+  const out = [], s = st.settings, DAY = 864e5;
+  const push = (key, title, body, at) => out.push({ key, title, body, at: at.getTime() });
+  const dueBased = (id, due, rd, title, what) => {
+    const before = atTime(addDays(due, -rd), '09:00');
+    if (rd > 0) push(`${id}:${due}:b${rd}`, `⏰ ${title}`, `${what} · due in ${rd} day${rd > 1 ? 's' : ''} (${fmtDate(due)})`, before);
+    push(`${id}:${due}:d0`, `🔔 ${title}`, `${what} · due TODAY`, atTime(due, '09:00'));
+    push(`${id}:${due}:o1`, `❗ ${title}`, `${what} · OVERDUE since ${fmtDate(due)}`, atTime(addDays(due, 1), '09:00'));
+  };
+  st.earnings.forEach(e => { if (eBal(e) > 0 && e.dueDate) dueBased('e' + e.id, e.dueDate, num(e.remindDays, s.remindDays), `Payment due: ${e.title}`, `${custName(e.customerId) || 'Customer'} owes ${money(eBal(e))}`); });
+  st.loans.forEach(l => { if (lBal(l) > 0 && l.dueDate) dueBased('l' + l.id, l.dueDate, num(l.remindDays, s.remindDays), `${l.type === 'lent' ? 'Loan to collect' : 'Loan payment due'}: ${custName(l.customerId) || 'Loan'}`, `Installment ${money(l.installment || lBal(l))} · balance ${money(lBal(l))}`); });
+  st.tasks.forEach(t => {
+    if (t.done) return;
+    const rm = num(t.remind, -1), when = atTime(t.date, t.time || '09:00');
+    push(`t${t.id}:${t.date}:${t.time}:${rm}`, `✅ Task: ${t.title}`, `${t.time ? 'at ' + t.time + ' · ' : ''}${t.desc || fmtDate(t.date)}`, new Date(when.getTime() - Math.max(0, rm) * 6e4));
   });
-  if (changed) { const keys = Object.keys(st.fired); if (keys.length > 500) keys.slice(0, 250).forEach(k => delete st.fired[k]); save(false); updateBadge(); }
+  return out;
+}
+async function checkNotifications() {
+  if (!st) return;
+  let sent = (await DB.get('sent').catch(() => null)) || {}, changed = false;
+  const now = Date.now();
+  notifItems().forEach(i => {
+    if (i.at > now || sent[i.key]) return;
+    sent[i.key] = now; changed = true;
+    if (now - i.at < 2 * 864e5) notify(i.title, i.body, i.key); // skip stale ones (e.g. after a long gap)
+  });
+  if (changed) {
+    const k = Object.keys(sent); if (k.length > 600) k.sort((a, b) => sent[a] - sent[b]).slice(0, 300).forEach(x => delete sent[x]);
+    await DB.set('sent', sent).catch(() => { }); updateBadge();
+  }
+}
+async function syncQueue() { // lets the service worker fire reminders while the app is closed
+  try { await DB.set('queue', notifItems().filter(i => i.at > Date.now() - 2 * 864e5)); } catch (e) { }
+}
+async function registerBackground() {
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    if (reg.periodicSync && Notification.permission === 'granted') await reg.periodicSync.register('eas-check', { minInterval: 60 * 60 * 1000 });
+  } catch (e) { }
 }
 function updateBadge() {
   const n = reminders().length, a = $('#nav a[data-r=home] .bd'), el = $('#nav a[data-r=home]');
@@ -206,7 +237,7 @@ function render() {
   if (!st) return;
   const h = location.hash.replace(/^#\/?/, '').split('?')[0] || 'home';
   route = V[h] ? h : 'home';
-  $('#nav').innerHTML = NAV.map(([k, em, lb]) => `<a href="#/${k}" data-r="${k}" class="${k === route || (k === 'more' && !MAIN.includes(route)) ? 'on' : ''} ${MAIN.includes(k) ? '' : 'sec'}"><span class="em">${em}</span>${lb}</a>`).join('') +
+  $('#nav').innerHTML = NAV.map(([k, em, lb]) => `<a href="#/${k}" data-r="${k}" class="${k === route || (k === 'more' && !MAIN.includes(route)) ? 'on' : ''} ${MAIN.includes(k) ? '' : 'nsec'}"><span class="em">${em}</span>${lb}</a>`).join('') +
     `<a href="#/more" class="more ${!MAIN.includes(route) ? 'on' : ''}"><span class="em">☰</span>More</a>`;
   $('#view').innerHTML = V[route]();
   updateBadge();
@@ -241,6 +272,7 @@ V.home = () => {
   </div>
   <div class="card" style="margin-top:12px"><h3>This month: planned vs actual</h3>
     <div class="kv"><span>Planned <b>${money(planned)}</b></span><span>Actual <b>${money(actual)}</b></span><span>Difference <b class="${actual >= planned ? 'good' : 'bad'}">${actual >= planned ? '+' : ''}${money(actual - planned)}</b></span></div>${bar(pct)}<div class="sub">${planned ? Math.round(pct) + '% of plan' : 'Add earnings with a planned amount to see progress'}</div></div>
+  ${'Notification' in window && Notification.permission === 'default' ? `<div class="card row sp" style="margin-top:12px"><div class="grow"><div class="ttl">🔔 Get notified before due dates</div><div class="sub">Enable notifications for payment, loan and task reminders.</div></div><button class="btn primary small" data-act="enableNotif">Enable</button></div>` : ''}
   <div class="sec">🔔 Reminders (${rem.length})</div>
   <div class="list">${rem.length ? rem.map(r => { const [l, c] = dueLabel(r.due); return `<a class="alert ${c}" href="#/${r.view}" style="text-decoration:none;color:inherit"><span class="em">${r.icon}</span><div class="grow"><div class="ttl">${esc(r.title)}</div><div class="sub">${esc(r.kind)} · ${esc(r.sub)}</div></div><span class="pill ${c}">${l}</span></a>`; }).join('') : empty('Nothing due. You are all caught up 🎉')}</div>
   <div class="sec">Today's tasks</div>
@@ -689,7 +721,7 @@ A.saveProfile = (d, t) => { const f = t.closest('form'), v = Object.fromEntries(
 A.enableNotif = async () => {
   if (!('Notification' in window)) return toast('Notifications not supported here');
   const p = await Notification.requestPermission(); st.settings.notify = p === 'granted'; save(); toast(p === 'granted' ? 'Notifications enabled' : 'Permission not granted');
-  if (p === 'granted') notify('Earn & Save', 'Reminders are on 🔔', 'welcome');
+  if (p === 'granted') { notify('Earn & Save', 'Reminders are on 🔔', 'welcome'); syncQueue(); registerBackground(); }
 };
 A.backup = () => { download(`earnandsave-backup-${today()}.json`, JSON.stringify(st, null, 1), 'application/json'); toast('Backup downloaded'); };
 document.addEventListener('change', e => {
@@ -742,7 +774,7 @@ function lockScreen() {
   const q = location.hash.split('?')[1] || '';
   render();
   if (q.includes('new=1')) { const r = location.hash.replace(/^#\/?/, '').split('?')[0]; history.replaceState(null, '', '#/' + r); if (r === 'earnings') A.addEarning(); if (r === 'tasks') A.addTask(); }
-  checkNotifications();
+  checkNotifications(); syncQueue(); registerBackground();
   setInterval(checkNotifications, 30000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkNotifications(); render(); } });
   window.addEventListener('beforeunload', () => { DB.set('state', st); });

@@ -1,4 +1,4 @@
-const CACHE = 'earnandsave-v1';
+const CACHE = 'earnandsave-v2';
 const ASSETS = ['./', './index.html', './styles.css', './app.js', './manifest.webmanifest',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png'];
 
@@ -32,3 +32,19 @@ self.addEventListener('notificationclick', e => {
     return self.clients.openWindow('./#/home');
   }));
 });
+
+/* Background reminders: the app mirrors its schedule into IndexedDB ("queue"); fire what is due. */
+const idb = () => new Promise((res, rej) => { const r = indexedDB.open('earnandsave', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+const kvGet = (db, k) => new Promise(res => { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(undefined); });
+const kvSet = (db, k, v) => new Promise(res => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = res; t.onerror = res; });
+async function fireDue() {
+  const db = await idb(), queue = (await kvGet(db, 'queue')) || [], sent = (await kvGet(db, 'sent')) || {}, now = Date.now();
+  let changed = false;
+  for (const i of queue) {
+    if (i.at > now || sent[i.key]) continue;
+    sent[i.key] = now; changed = true;
+    if (now - i.at < 2 * 864e5) await self.registration.showNotification(i.title, { body: i.body, tag: i.key, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png' });
+  }
+  if (changed) await kvSet(db, 'sent', sent);
+}
+self.addEventListener('periodicsync', e => { if (e.tag === 'eas-check') e.waitUntil(fireDue()); });
