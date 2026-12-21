@@ -1,0 +1,95 @@
+name: Build Android APK
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Copy web files into www/
+        run: |
+          mkdir -p www
+          cp index.html styles.css app.js manifest.webmanifest version.json www/
+          cp -r icons www/icons
+
+      - name: Create Android project
+        run: |
+          npx cap add android
+          npx cap sync android
+
+      - name: Icons, permissions, version
+        run: |
+          VER=$(node -p "require('./version.json').version")
+          RES=android/app/src/main/res
+          rm -rf $RES/mipmap-anydpi-v26
+          for d in $RES/mipmap-*; do
+            for f in ic_launcher.png ic_launcher_round.png ic_launcher_foreground.png; do cp icons/icon-512.png "$d/$f"; done
+          done
+          sed -i 's#<application#<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>\n    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32"/>\n    <application#' android/app/src/main/AndroidManifest.xml
+          sed -i "s/versionCode 1/versionCode ${GITHUB_RUN_NUMBER}/; s/versionName \"1.0\"/versionName \"${VER}\"/" android/app/build.gradle
+          echo "VER=$VER" >> "$GITHUB_ENV"
+
+      - name: Signing key
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KS_B64" ]; then echo "Missing ANDROID_KEYSTORE_B64 secret"; exit 1; fi
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          cat >> android/app/build.gradle <<GRADLE
+
+          android {
+              signingConfigs {
+                  release {
+                      storeFile file("$RUNNER_TEMP/release.keystore")
+                      storePassword System.getenv("KS_PASS")
+                      keyAlias System.getenv("KS_ALIAS")
+                      keyPassword System.getenv("KS_PASS")
+                  }
+              }
+              buildTypes { release { signingConfig signingConfigs.release } }
+          }
+          GRADLE
+
+      - name: Build signed APK
+        env:
+          KS_PASS: ${{ secrets.ANDROID_KS_PASS }}
+          KS_ALIAS: ${{ secrets.ANDROID_KS_ALIAS }}
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Collect APK
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk EarnAndSave.apk
+          ls -la EarnAndSave.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EarnAndSave-apk
+          path: EarnAndSave.apk
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" EarnAndSave.apk \
+            --title "Earn and Save ${GITHUB_REF_NAME}" \
+            --notes "Install: download EarnAndSave.apk on your Android phone and open it (allow 'install unknown apps' for your browser if asked)." \
+            || gh release upload "${GITHUB_REF_NAME}" EarnAndSave.apk --clobber
