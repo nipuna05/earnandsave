@@ -1,4 +1,4 @@
-const CACHE = 'earnandsave-v7';
+const CACHE = 'earnandsave-v8';
 const ASSETS = ['./', './index.html', './styles.css', './app.js', './manifest.webmanifest',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png'];
 

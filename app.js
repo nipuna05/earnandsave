@@ -1,7 +1,7 @@
 'use strict';
 /* Earn and Save - personal, offline-first PWA. Data lives in IndexedDB on the device. */
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 const SITE = 'https://nipuna05.github.io/earnandsave/';
 const APK_URL = 'https://github.com/nipuna05/earnandsave/releases/latest/download/EarnAndSave.apk';
 const NATIVE = !!(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform()); // running inside the Android APK
@@ -52,7 +52,7 @@ const OLD_KEY = 'earnandsave.v1';
 let st;
 const defaults = () => ({
   settings: { currency: 'LKR', business: '', phone: '', email: '', dial: '94', remindDays: 2, notify: false, pin: '', autoCal: true, onboarded: false, created: Date.now(), lastBackup: 0, backupSnooze: 0 },
-  customers: [], earnings: [], savings: [], loans: [], tasks: [], quotes: [], expenses: [], log: [],
+  customers: [], earnings: [], savings: [], loans: [], tasks: [], quotes: [], expenses: [], recurring: [], log: [],
   templates: defaultTemplates(), fired: {}, seq: { quote: 0 }
 });
 let saveTimer;
@@ -253,7 +253,7 @@ A.closeModal = closeModal;
 
 /* ---------- views ---------- */
 const V = {};
-const NAV = [['home', '🏠', 'Home'], ['earnings', '💰', 'Earnings'], ['loans', '🏦', 'Loans'], ['tasks', '✅', 'Tasks'], ['expenses', '💸', 'Expenses'], ['reports', '📊', 'Profit'], ['savings', '🐷', 'Savings'], ['customers', '👥', 'Customers'], ['messages', '💬', 'Messages'], ['quotes', '🧾', 'Quotations'], ['updates', '⬆️', 'Updates'], ['help', '❓', 'Help'], ['settings', '⚙️', 'Settings']];
+const NAV = [['home', '🏠', 'Home'], ['earnings', '💰', 'Earnings'], ['loans', '🏦', 'Loans'], ['tasks', '✅', 'Tasks'], ['expenses', '💸', 'Expenses'], ['recurring', '🔁', 'Recurring'], ['reports', '📊', 'Profit'], ['savings', '🐷', 'Savings'], ['customers', '👥', 'Customers'], ['messages', '💬', 'Messages'], ['quotes', '🧾', 'Quotations'], ['updates', '⬆️', 'Updates'], ['help', '❓', 'Help'], ['settings', '⚙️', 'Settings']];
 const MAIN = ['home', 'earnings', 'loans', 'tasks'];
 let route = 'home', filter = 'all';
 
@@ -375,7 +375,7 @@ A.hist = d => {
   const it = find(d.c, d.id), arr = it[FIELD[d.c]];
   modal({
     title: 'History', hideOk: true,
-    body: (arr.length ? `<div class="quick"><button type="button" class="btn" data-act="emailHist" data-ch="email" data-c="${d.c}" data-id="${d.id}">✉️ Email this history</button><button type="button" class="btn" data-act="emailHist" data-ch="sms" data-c="${d.c}" data-id="${d.id}">📱 SMS</button></div>` : '') + (arr.length ? [...arr].reverse().map(p => `<div class="hrow"><div><b class="${p.amount < 0 ? 'bad' : 'good'}">${money(p.amount)}</b><div class="sub">${fmtDate(p.date)} ${esc(p.note || '')}</div></div><button type="button" class="btn small danger" data-act="delEntry" data-c="${d.c}" data-id="${d.id}" data-eid="${p.id}">Remove</button></div>`).join('') : '<div class="help">Nothing recorded yet.</div>')
+    body: (arr.length ? `<div class="quick"><button type="button" class="btn" data-act="emailHist" data-ch="email" data-c="${d.c}" data-id="${d.id}">✉️ Email this history</button><button type="button" class="btn" data-act="emailHist" data-ch="sms" data-c="${d.c}" data-id="${d.id}">📱 SMS</button></div>` : '') + (arr.length ? [...arr].reverse().map(p => `<div class="hrow"><div><b class="${p.amount < 0 ? 'bad' : 'good'}">${money(p.amount)}</b><div class="sub">${fmtDate(p.date)} ${esc(p.note || '')}</div></div><span class="row">${d.c === 'earnings' ? `<button type="button" class="btn small" data-act="receipt" data-id="${d.id}" data-eid="${p.id}">🧾 Receipt</button>` : ''}<button type="button" class="btn small danger" data-act="delEntry" data-c="${d.c}" data-id="${d.id}" data-eid="${p.id}">Remove</button></span></div>`).join('') : '<div class="help">Nothing recorded yet.</div>')
   });
 };
 A.emailHist = d => {
@@ -521,6 +521,7 @@ V.reports = () => {
     <div class="card stat"><div class="k">Net profit</div><div class="v ${r.profit >= 0 ? 'good' : 'bad'}">${money(r.profit)}</div><div class="s">income − expenses · margin ${Math.round(margin)}%</div></div>
     <div class="card stat"><div class="k">Expected profit</div><div class="v info">${money(r.expected)}</div><div class="s">if all ${money(r.outstanding)} outstanding is collected</div></div>
   </div>
+  ${chart6()}
   <div class="card" style="margin-top:12px"><h3>Planned vs actual earnings</h3><div class="kv"><span>Planned <b>${money(r.planned)}</b></span><span>Billed (actual) <b>${money(r.billed)}</b></span><span>Collected <b class="good">${money(r.income)}</b></span><span>Outstanding <b class="warn">${money(r.outstanding)}</b></span></div></div>
   <div class="sec">By month</div>
   <div class="list">${ms.length ? ms.map(m => { const x = r.months[m], p = x.i - x.x; return `<div class="card row sp"><b>${new Date(m + '-01T00:00:00').toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</b><div class="kv"><span>In <b class="good">${money(x.i)}</b></span><span>Out <b class="bad">${money(x.x)}</b></span><span>Profit <b class="${p >= 0 ? 'good' : 'bad'}">${money(p)}</b></span></div></div>`; }).join('') : empty('No income or expenses in this period yet')}</div>
@@ -566,7 +567,7 @@ V.customers = () => `<div class="top"><h1>Customers</h1><button class="btn prima
   <div class="grid two">${st.customers.length ? [...st.customers].sort((a, b) => a.name.localeCompare(b.name)).map(c => {
   const owed = sum(st.earnings.filter(e => e.customerId === c.id), eBal);
   return `<div class="card"><div class="row sp"><div class="grow"><div class="ttl">${esc(c.name)}</div><div class="sub">${esc(c.phone || '')} ${c.email ? '· ' + esc(c.email) : ''}</div></div>${owed > 0 ? `<span class="pill unpaid">owes ${money(owed)}</span>` : ''}</div>
-    <div class="acts">${c.phone ? `<a class="btn small" href="tel:${esc(c.phone)}">📞 Call</a>` : ''}<button class="btn small" data-act="msgCust" data-id="${c.id}">💬 Message</button><button class="btn small" data-act="editCust" data-id="${c.id}">Edit</button><button class="btn small danger" data-act="del" data-c="customers" data-id="${c.id}">Delete</button></div></div>`;
+    <div class="acts">${c.phone ? `<a class="btn small" href="tel:${esc(c.phone)}">📞 Call</a>` : ''}${owed > 0 ? `<button class="btn small" data-act="stmt" data-id="${c.id}">📄 Statement</button>` : ''}<button class="btn small" data-act="msgCust" data-id="${c.id}">💬 Message</button><button class="btn small" data-act="editCust" data-id="${c.id}">Edit</button><button class="btn small danger" data-act="del" data-c="customers" data-id="${c.id}">Delete</button></div></div>`;
 }).join('') : `<div style="grid-column:1/-1">${empty('Add your customers so you can message them and attach earnings and quotations.')}</div>`}</div>`;
 A.addCust = () => custForm(); A.editCust = d => custForm(d.id);
 A.msgCust = d => startCompose({ customerId: d.id, tpl: 'General message' });
@@ -713,15 +714,131 @@ A.printQuote = d => {
   ${+q.tax ? `<tr class="tot"><td colspan="4" class="r">Tax (${q.tax}%)</td><td class="r">${money(base * q.tax / 100)}</td></tr>` : ''}
   <tr class="tot"><td colspan="4" class="r">TOTAL</td><td class="r">${money(qTotal(q))}</td></tr></table>
   ${q.notes ? `<p><small>Notes / terms</small><br>${esc(q.notes).replace(/\n/g, '<br>')}</p>` : ''}<p><small>Thank you for your business.</small></p></body></html>`;
-  if (NATIVE) { nativeShareFile(q.no + '.html', html); return toast('Open the file in Chrome, then Print → Save as PDF'); }
+  printHtml(html, q.no + '.html');
+};
+
+/* ---- Documents: receipts, statements (printable / shareable as PDF) ---- */
+const DOC_CSS = 'body{font:14px system-ui,Arial;margin:32px;color:#111}h1{margin:0;color:#0f766e}table{width:100%;border-collapse:collapse;margin-top:18px}th,td{padding:8px;border-bottom:1px solid #ddd;text-align:left}.r{text-align:right}.tot td{font-weight:700;border:0}.top{display:flex;justify-content:space-between}small{color:#666}.stamp{display:inline-block;border:2px solid #16a34a;color:#16a34a;padding:2px 10px;border-radius:6px;font-weight:700;margin-top:8px}.stamp.part{border-color:#d97706;color:#d97706}';
+const docShell = (title, inner) => `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>${DOC_CSS}</style></head><body>${inner}</body></html>`;
+const docHead = right => { const s = st.settings; return `<div class="top"><div><h1>${esc(s.business || 'Earn & Save')}</h1><small>${esc(s.phone)} ${esc(s.email)}</small></div><div style="text-align:right">${right}</div></div>`; };
+function printHtml(html, name) {
+  if (NATIVE) { nativeShareFile(name, html); return toast('Open the file in Chrome, then Print → Save as PDF'); }
   const fr = document.createElement('iframe');
   fr.style.cssText = 'position:fixed;width:0;height:0;border:0;right:0;bottom:0';
   document.body.appendChild(fr);
   fr.contentDocument.open(); fr.contentDocument.write(html); fr.contentDocument.close();
   setTimeout(() => { fr.contentWindow.focus(); fr.contentWindow.print(); setTimeout(() => fr.remove(), 4000); }, 300);
+}
+A.receipt = d => {
+  const e = find('earnings', d.id), p = e.payments.find(x => x.id === d.eid), c = cust(e.customerId) || {}, no = 'R-' + p.id.slice(-5).toUpperCase(), full = eBal(e) <= 0;
+  closeModal();
+  printHtml(docShell('Receipt ' + no, `${docHead(`<b>PAYMENT RECEIPT</b><br><small>No: ${no}<br>Date: ${fmtDate(p.date)}</small>`)}
+    <p><small>Received from</small><br><b>${esc(c.name || 'Customer')}</b><br>${esc(c.phone || '')} ${esc(c.email || '')}</p>
+    <p><small>For</small><br><b>${esc(e.title)}</b></p>
+    <table><tr><td>Amount received now</td><td class="r"><b>${money(p.amount)}</b></td></tr>
+    <tr><td>Total amount</td><td class="r">${money(eTotal(e))}</td></tr><tr><td>Total paid so far</td><td class="r">${money(ePaid(e))}</td></tr>
+    <tr class="tot"><td>Balance remaining</td><td class="r">${money(eBal(e))}</td></tr></table>
+    ${p.note ? `<p><small>Note: ${esc(p.note)}</small></p>` : ''}<div class="stamp ${full ? '' : 'part'}">${full ? 'PAID IN FULL' : 'PART PAYMENT'}</div><p><small>Thank you for your payment.</small></p>`), `Receipt-${no}.html`);
+};
+function owedBy(cid) { return st.earnings.filter(e => e.customerId === cid && eBal(e) > 0).sort((a, b) => (a.dueDate || a.date).localeCompare(b.dueDate || b.date)); }
+A.stmt = d => modal({
+  title: 'Statement for ' + custName(d.id), hideOk: true,
+  body: `<div class="help">Outstanding: <b>${money(sum(owedBy(d.id), eBal))}</b> across ${owedBy(d.id).length} item(s).</div><div class="quick"><button type="button" class="btn" data-act="stmtGo" data-id="${d.id}" data-m="email">✉️ Email</button><button type="button" class="btn" data-act="stmtGo" data-id="${d.id}" data-m="sms">📱 SMS</button><button type="button" class="btn" data-act="stmtGo" data-id="${d.id}" data-m="pdf">🖨 PDF</button></div>`
+});
+A.stmtGo = d => {
+  const c = cust(d.id), list = owedBy(d.id), total = sum(list, eBal), s = st.settings;
+  closeModal();
+  if (d.m === 'pdf') return printHtml(docShell('Statement', `${docHead(`<b>STATEMENT OF ACCOUNT</b><br><small>Date: ${fmtDate(today())}</small>`)}<p><small>Customer</small><br><b>${esc(c.name)}</b></p>
+    <table><tr><th>Date</th><th>Description</th><th class="r">Total</th><th class="r">Paid</th><th class="r">Balance</th><th>Due</th></tr>${list.map(e => `<tr><td>${fmtDate(e.date)}</td><td>${esc(e.title)}</td><td class="r">${money(eTotal(e))}</td><td class="r">${money(ePaid(e))}</td><td class="r">${money(eBal(e))}</td><td>${e.dueDate ? fmtDate(e.dueDate) : '-'}</td></tr>`).join('')}
+    <tr class="tot"><td colspan="4" class="r">TOTAL OUTSTANDING</td><td class="r">${money(total)}</td><td></td></tr></table>`), `Statement-${c.name}.html`);
+  const lines = list.map((e, n) => `${n + 1}. ${e.title} (${fmtDate(e.date)}): balance ${money(eBal(e))}${e.dueDate ? ', due ' + fmtDate(e.dueDate) : ''}`);
+  if (d.m === 'sms') startCompose({ customerId: d.id, channel: 'sms', body: `Hi ${c.name}, your outstanding balance with ${s.business || 'us'} is ${money(total)} (${list.length} item(s)). ${lines.slice(0, 3).join('; ')}${list.length > 3 ? '; …' : ''}. Thank you.` });
+  else startCompose({ customerId: d.id, channel: 'email', subject: `Statement of account - ${s.business || ''}`.trim(), body: `Dear ${c.name},\n\nHere is your statement as of ${fmtDate(today())}:\n\n${lines.join('\n')}\n\nTOTAL OUTSTANDING: ${money(total)}\n\nKind regards,\n${s.business || ''}\n${s.phone || ''}` });
 };
 
+/* ---- CSV export ---- */
+const csvCell = v => { v = String(v ?? ''); return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+const toCsv = rows => '\ufeff' + rows.map(r => r.map(csvCell).join(',')).join('\r\n');
+A.csvEarnings = () => download(`earnings-${today()}.csv`, toCsv([['Date', 'Title', 'Customer', 'Planned', 'Actual/Total', 'Paid', 'Balance', 'Status', 'Due date', 'Notes'], ...st.earnings.map(e => [e.date, e.title, custName(e.customerId), e.planned, eTotal(e), ePaid(e), eBal(e), eStatus(e), e.dueDate || '', e.notes || ''])]), 'text/csv');
+A.csvExpenses = () => download(`expenses-${today()}.csv`, toCsv([['Date', 'Title', 'Category', 'Amount', 'Notes'], ...st.expenses.map(x => [x.date, x.title, x.category, x.amount, x.notes || ''])]), 'text/csv');
+A.csvPayments = () => download(`payments-${today()}.csv`, toCsv([['Date', 'Earning', 'Customer', 'Amount', 'Note'], ...st.earnings.flatMap(e => e.payments.map(p => [p.date, e.title, custName(e.customerId), p.amount, p.note || '']))]), 'text/csv');
+
+/* ---- Chart: income vs expenses, last 6 months ---- */
+function chart6() {
+  const now = new Date(), data = [];
+  for (let i = 5; i >= 0; i--) {
+    const x = new Date(now.getFullYear(), now.getMonth() - i, 1), m = `${x.getFullYear()}-${pad(x.getMonth() + 1)}`;
+    data.push({ m, label: x.toLocaleDateString(undefined, { month: 'short' }), i: sum(st.earnings.flatMap(e => e.payments), p => (p.date || '').startsWith(m) ? p.amount : 0), x: sum(st.expenses, e => (e.date || '').startsWith(m) ? e.amount : 0) });
+  }
+  const max = Math.max(1, ...data.flatMap(r => [r.i, r.x])), W = 340, H = 170, base = 140, top = 12, gw = (W - 16) / 6, bw = gw * 0.3;
+  const h = v => (v / max) * (base - top);
+  const bars = data.map((r, n) => { const x0 = 8 + n * gw + gw * 0.18;
+    return `<g><title>${r.label}: income ${money(r.i)}, expenses ${money(r.x)}, profit ${money(r.i - r.x)}</title>
+    <rect x="${x0}" y="${base - h(r.i)}" width="${bw}" height="${h(r.i)}" rx="3" style="fill:var(--good)"/><rect x="${x0 + bw + 3}" y="${base - h(r.x)}" width="${bw}" height="${h(r.x)}" rx="3" style="fill:var(--bad)"/>
+    <text x="${x0 + bw}" y="${base + 16}" text-anchor="middle" font-size="11" style="fill:var(--mute)">${r.label}</text>
+    <text x="${x0 + bw}" y="${base + 30}" text-anchor="middle" font-size="10" font-weight="700" style="fill:${r.i - r.x >= 0 ? 'var(--good)' : 'var(--bad)'}">${r.i - r.x >= 0 ? '+' : '−'}${Math.abs(Math.round(r.i - r.x)).toLocaleString()}</text></g>`; }).join('');
+  return `<div class="card" style="margin-top:12px"><h3>Last 6 months: income vs expenses</h3>
+    <svg viewBox="0 0 ${W} ${H + 24}" width="100%" role="img" aria-label="Bar chart of monthly income and expenses for the last six months"><line x1="8" x2="${W - 8}" y1="${base}" y2="${base}" style="stroke:var(--line)"/>${bars}</svg>
+    <div class="kv"><span><b style="color:var(--good)">■</b> Income</span><span><b style="color:var(--bad)">■</b> Expenses</span><span>Number under month = profit</span></div></div>`;
+}
+
+/* ---- Recurring expenses / earnings ---- */
+const nextMonth = (s, anchor) => { const d = D(s), y = d.getFullYear(), m = d.getMonth() + 1, last = new Date(y, m + 1, 0).getDate(); return ymd(new Date(y, m, Math.min(anchor, last))); };
+function runRecurring() {
+  let n = 0; const T = today();
+  st.recurring.forEach(r => {
+    if (!r.active) return; let guard = 0;
+    while (r.next <= T && guard++ < 24) {
+      if (r.kind === 'expense') st.expenses.push({ id: uid(), title: r.title, amount: +r.amount, date: r.next, category: r.category || 'Other', notes: ((r.notes || '') + ' (recurring)').trim() });
+      else st.earnings.push({ id: uid(), title: r.title, customerId: r.customerId || '', date: r.next, dueDate: addDays(r.next, num(r.dueDays, 7)), planned: +r.amount, actual: '', remindDays: st.settings.remindDays, notes: r.notes || '', payments: [] });
+      n++; r.next = r.every === 'weekly' ? addDays(r.next, 7) : nextMonth(r.next, r.anchor || +r.next.slice(8, 10));
+    }
+  });
+  return n;
+}
+V.recurring = () => `<div class="top"><h1>Recurring</h1><button class="btn primary" data-act="addRec">+ New recurring</button></div>
+  <div class="help" style="margin-bottom:10px">Creates an expense (rent, bills) or an earning (monthly retainer) automatically on schedule.</div>
+  <div class="list">${st.recurring.length ? st.recurring.map(r => `<div class="card"><div class="row sp"><div class="grow"><div class="ttl">${r.kind === 'expense' ? '💸' : '💰'} ${esc(r.title)}</div><div class="sub">${money(r.amount)} · ${r.every}${r.active ? ' · next ' + fmtDate(r.next) : ''}${r.kind === 'earning' && r.customerId ? ' · ' + esc(custName(r.customerId)) : ''}</div></div><span class="pill ${r.active ? 'paid' : ''}">${r.active ? 'active' : 'paused'}</span></div>
+  <div class="acts"><button class="btn small" data-act="toggleRec" data-id="${r.id}">${r.active ? 'Pause' : 'Resume'}</button><button class="btn small" data-act="editRec" data-id="${r.id}">Edit</button><button class="btn small danger" data-act="del" data-c="recurring" data-id="${r.id}">Delete</button></div></div>`).join('') : empty('Nothing recurring yet. Add rent, subscriptions or a monthly customer.')}</div>`;
+A.addRec = () => recForm(); A.editRec = d => recForm(d.id);
+A.toggleRec = d => { const r = find('recurring', d.id); r.active = !r.active; if (r.active && r.next < today()) r.next = today(); save(); };
+function recForm(id) {
+  const r = id ? find('recurring', id) : { kind: 'expense', every: 'monthly', next: today(), dueDays: 7, category: CATS[0] };
+  modal({
+    title: id ? 'Edit recurring' : 'New recurring',
+    body: F('kind', 'Type', { type: 'select', options: [['expense', 'Expense (money out)'], ['earning', 'Earning (money in)']], value: r.kind }) + F('title', 'Title', { req: true, value: r.title, ph: 'e.g. Shop rent / Monthly retainer' }) +
+      F('amount', 'Amount', { type: 'number', req: true, value: r.amount, half: true }) + F('every', 'Repeats', { type: 'select', options: [['monthly', 'Every month'], ['weekly', 'Every week']], value: r.every, half: true }) +
+      F('next', 'Next date', { type: 'date', req: true, value: r.next }) + F('category', 'Category (expenses)', { type: 'select', options: CATS, value: r.category, half: true }) + F('dueDays', 'Payment due after … days (earnings)', { type: 'number', value: r.dueDays, half: true }) +
+      custFields(r.customerId) + F('notes', 'Notes', { value: r.notes }) + `<div class="help">If the date is in the past, the missed entries are created now (up to 24).</div>`,
+    onSubmit: d => {
+      const rec = { kind: d.kind, title: d.title.trim(), amount: num(d.amount), every: d.every, next: d.next, anchor: +d.next.slice(8, 10), category: d.category, dueDays: num(d.dueDays, 7), customerId: d.kind === 'earning' ? resolveCustomer(d) : '', notes: d.notes };
+      if (id) Object.assign(r, rec); else st.recurring.push(Object.assign({ id: uid(), active: true }, rec));
+      const n = runRecurring(); save(); toast(n ? `${n} entr${n > 1 ? 'ies' : 'y'} created` : 'Saved');
+    }
+  });
+}
+
 /* Help */
+/* Feedback: opens the user's own email app or a pre-filled GitHub issue. No personal records are included. */
+const FEEDBACK_EMAIL = ''; // set to the address that should receive reports
+const ISSUES_URL = 'https://github.com/nipuna05/earnandsave/issues/new';
+function openExternal(url) { const B = NATIVE && plug('Browser'); if (B) B.open({ url }); else if (/^mailto:/.test(url)) location.href = url; else window.open(url, '_blank'); }
+function feedbackText(msg) {
+  const where = NATIVE ? 'Android app' : isStandalone() ? 'installed web app' : 'web browser';
+  return `${msg}\n\n---\nEarn and Save ${APP_VERSION} (${where})\nDevice: ${navigator.userAgent}`;
+}
+A.feedback = () => modal({
+  title: 'Report a problem / send feedback', okText: FEEDBACK_EMAIL ? '✉️ Send by email' : '🐙 Open GitHub issue',
+  body: F('kind', 'Type', { type: 'select', options: ['Problem', 'Idea / feature request', 'Question'] }) +
+    F('msg', 'What happened? What did you expect?', { type: 'textarea', rows: 5, ph: 'Describe it in a few lines. Mention which screen you were on.' }) +
+    `<div class="help">Only the app version and phone type are added. <b>Your records are never included.</b></div>` +
+    (FEEDBACK_EMAIL ? `<button type="button" class="btn small" data-act="fbGithub">🐙 Use GitHub instead</button>` : ''),
+  onSubmit: d => { if (!d.msg.trim()) { toast('Please describe it first'); return false; } FEEDBACK_EMAIL ? sendFeedbackEmail(d) : sendFeedbackGithub(d); }
+});
+function sendFeedbackEmail(d) { openExternal(`mailto:${FEEDBACK_EMAIL}?subject=${encodeURIComponent(`[Earn&Save ${APP_VERSION}] ${d.kind}`)}&body=${encodeURIComponent(feedbackText(d.msg))}`); }
+function sendFeedbackGithub(d) { openExternal(`${ISSUES_URL}?title=${encodeURIComponent(`${d.kind}: ${d.msg.trim().slice(0, 60)}`)}&body=${encodeURIComponent(feedbackText(d.msg))}`); }
+A.fbGithub = (d, t) => { const v = Object.fromEntries(new FormData(t.closest('form'))); if (!(v.msg || '').trim()) return toast('Please describe it first'); sendFeedbackGithub(v); closeModal(); };
+
 V.help = () => `<div class="top"><h1>Help</h1></div>
   <div class="help" style="margin-bottom:10px">Tap a topic to open it.</div>
   <div class="list">
@@ -749,6 +866,7 @@ V.help = () => `<div class="top"><h1>Help</h1></div>
   <details class="card"><summary>🔒 Privacy</summary><ul>
     <li>No account, no sign-up, nothing is uploaded. Your records never leave your device.</li>
     <li>The app only goes online to check for updates and when you choose to send a message or email.</li></ul></details>
+  <details class="card"><summary>🛠 Report a problem / feedback</summary><p style="margin:8px 0">Found a bug or have an idea? Send it to the developer and it will be fixed in a future update.</p><button class="btn primary small" data-act="feedback">Send feedback</button></details>
   <details class="card"><summary>ℹ️ About</summary><p style="margin:8px 0 0">Earn &amp; Save · version ${APP_VERSION}<br>Questions or problems? Contact the person who shared this app with you.</p></details></div>`;
 
 /* First-run setup */
@@ -803,9 +921,11 @@ V.settings = () => {
     <hr style="border:0;border-top:1px solid var(--line);margin:12px 0">
     <div class="row sp"><div>🔒 App PIN<div class="sub">${s.pin ? 'PIN lock is ON' : 'Optional lock when opening the app'}</div></div><div class="row"><button class="btn small" data-act="setPin">${s.pin ? 'Change' : 'Set PIN'}</button>${s.pin ? '<button class="btn small danger" data-act="clearPin">Remove</button>' : ''}</div></div></div>
   <div class="sec">About</div><div class="card row sp"><div>Earn &amp; Save<div class="sub">Version ${APP_VERSION}${standalone ? '' : ' · web version, always the latest'}</div></div>${standalone ? '<a class="btn small" href="#/updates">Check for updates</a>' : ''}</div>
+  <div class="card row sp" style="margin-top:10px"><div>Something wrong?<div class="sub">Tell the developer</div></div><button class="btn small" data-act="feedback">Report a problem</button></div>
   <div class="sec">Data (stored only on this device)</div><div class="card">
     <div class="sub" style="margin-bottom:10px">Everything is saved in the app's built-in database on this device and works offline. Take a backup now and then, because clearing browser data or uninstalling deletes it. <b>Last backup: ${backupAge()}.</b> Tip: send the backup file to yourself on WhatsApp, email or Google Drive. On a new phone: install the app → Settings → Restore.</div>
-    <div class="acts" style="margin:0"><button class="btn" data-act="backup">⬇ Backup (JSON)</button><label class="btn">⬆ Restore<input type="file" accept=".json,application/json" id="restoreFile" hidden></label><button class="btn danger" data-act="wipe">Erase all data</button></div></div>`;
+    <div class="acts" style="margin:0"><button class="btn" data-act="backup">⬇ Backup (JSON)</button><label class="btn">⬆ Restore<input type="file" accept=".json,application/json" id="restoreFile" hidden></label><button class="btn danger" data-act="wipe">Erase all data</button></div>
+    <div class="sub" style="margin:12px 0 6px">Export for Excel / Google Sheets</div><div class="acts" style="margin:0"><button class="btn small" data-act="csvEarnings">⬇ Earnings</button><button class="btn small" data-act="csvExpenses">⬇ Expenses</button><button class="btn small" data-act="csvPayments">⬇ Payments</button></div></div>`;
 };
 A.saveProfile = (d, t) => { const f = t.closest('form'), v = Object.fromEntries(new FormData(f)); Object.assign(st.settings, { business: v.business, phone: v.phone, email: v.email, currency: v.currency || 'LKR', dial: (v.dial || '94').replace(/\D/g, ''), remindDays: num(v.remindDays, 2) }); save(); toast('Saved'); };
 A.enableNotif = async () => {
@@ -947,6 +1067,7 @@ function lockScreen() {
 /* ---------- boot ---------- */
 (async function boot() {
   await load();
+  runRecurring() && save(false);
   try { const c = await DB.get('upd'); if (c && c.info) upd = c; } catch (e) { }
   if (st.settings.pin) await lockScreen();
   if (NATIVE && 'serviceWorker' in navigator) { // the APK bundles its files: no service worker / stale cache
@@ -967,6 +1088,6 @@ function lockScreen() {
   setInterval(checkUpdate, 6 * 3600 * 1000);
   window.addEventListener('online', () => checkUpdate()); // back online: look for updates and notify
   setInterval(checkNotifications, 30000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkNotifications(); checkUpdate(); render(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { const n = runRecurring(); if (n) { save(false); toast(`${n} recurring entr${n > 1 ? 'ies' : 'y'} added`); } checkNotifications(); checkUpdate(); render(); } });
   window.addEventListener('beforeunload', () => { DB.set('state', st); });
 })();
